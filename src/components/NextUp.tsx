@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef } from 'react'
 import { useAuth } from '../auth/authContext'
 import type { Person } from '../films/films'
 import { rotationWrites } from '../rotation/api'
-import { nextUp, orderStandings, ymd } from '../rotation/rotation'
+import { lisbonDate, nextUp, orderStandings, ymd, type NextUpBasis } from '../rotation/rotation'
 import { useRotation, type Rotation } from '../rotation/useRotation'
 import Chip from './Chip'
 
 /**
  * "Next up" (plan 6.2, 9): the standings with owed turns pinned on top, who
- * chooses in the coming week (or a tie to talk out), and "I can't make it"
- * for the logged-in member.
+ * chooses in the coming week (or a tie to talk out) and, for a points pick,
+ * who it was picked from (F7), and "I can't make it" for the logged-in member.
  */
 export function NextUp({ rotation }: { rotation: Rotation }) {
   const { profile } = useAuth()
@@ -36,7 +36,17 @@ export function NextUp({ rotation }: { rotation: Rotation }) {
   } else {
     const passing = new Set(data.passes.filter((p) => p.weekStart === week).map((p) => p.profileId))
     const decision = data.decisions.find((d) => d.weekStart === week)
-    const next = nextUp(data.standings, passing, decision?.profileId ?? null)
+    // The last counted screening so far (chosen is newest first, in replay order).
+    // shortcut: client clock; around midnight it may differ from the server's today, derive it from the server if that ever matters.
+    const today = lisbonDate()
+    const last = data.chosen.find((f) => f.screenedOn >= data.epoch! && f.screenedOn <= today)
+    const next = nextUp(
+      data.standings,
+      passing,
+      decision?.profileId ?? null,
+      last?.presentIds ?? null,
+    )
+    const basis = (next.kind === 'points' || next.kind === 'tie') && next.basis
     const mine = profile && data.standings.some((s) => s.profileId === profile.id)
     const canPass = mine && profile.role !== 'viewer'
     const iPass = !!profile && passing.has(profile.id)
@@ -59,6 +69,7 @@ export function NextUp({ rotation }: { rotation: Rotation }) {
             </>
           )}
         </p>
+        {basis && last && <p className="muted">{basisText(basis, last.title)}</p>}
         {decision && isStaff && (
           <button
             type="button"
@@ -126,6 +137,12 @@ export function NextUp({ rotation }: { rotation: Rotation }) {
       {body}
     </section>
   )
+}
+
+function basisText(basis: NextUpBasis, title: string) {
+  if (basis.kind === 'unmarked') return `No one in the rotation was marked present at ${title}.`
+  if (basis.kind === 'passed') return `Everyone present at ${title} passed.`
+  return `From the ${basis.count} present at ${title}.`
 }
 
 /** The films page's card: loads the rotation by itself (reusing the page's people). */

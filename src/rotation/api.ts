@@ -23,7 +23,7 @@ export interface RotationData {
     effectiveAt: string
     createdBy: string | null
   }[]
-  /** All normal and Democrático films (planned ones too), newest first. */
+  /** All normal and Democrático films (planned ones too), newest first (the replay's order). */
   chosen: {
     id: number
     title: string
@@ -32,6 +32,8 @@ export interface RotationData {
     democraticoReason?: string | null
     assignedId: string
     turnHolderId: string | null
+    /** Who was marked present (attendance). */
+    presentIds: string[]
   }[]
   people: Person[]
 }
@@ -80,10 +82,13 @@ export async function fetchRotation(knownPeople?: Person[]): Promise<RotationDat
     rows(
       supabase
         .from('films')
-        .select('id, title, screened_on, kind, democratico_reason, assigned_id, turn_holder_id')
+        .select(
+          'id, title, screened_on, kind, democratico_reason, assigned_id, turn_holder_id, attendance(profile_id)',
+        )
         .in('kind', ['normal', 'democratico'])
         .order('screened_on', { ascending: false })
-        .order('day_order', { ascending: false }),
+        .order('day_order', { ascending: false })
+        .order('id', { ascending: false }),
     ),
   ])
   return {
@@ -123,6 +128,7 @@ export async function fetchRotation(knownPeople?: Person[]): Promise<RotationDat
       democraticoReason: f.democratico_reason,
       assignedId: f.assigned_id,
       turnHolderId: f.turn_holder_id,
+      presentIds: f.attendance.map((a) => a.profile_id),
     })),
     people,
   }
