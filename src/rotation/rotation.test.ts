@@ -271,20 +271,14 @@ describe('edge cases (plan 6.4)', () => {
       turnHolderId: holder,
     })
 
-  it('an owed person who misses another Democrático stays owed once, keeping their place', () => {
-    const r = run(SAT[2], {
-      films: [demo(SAT[0], 'bea'), demo(SAT[1], 'ana'), demo(SAT[2], 'bea')],
-    })
-    expect(r.owed).toEqual(['bea', 'ana'])
-    expect(r.standings.find((s) => s.profileId === 'bea')?.owedSince).toBe(SAT[0])
-  })
-
   it('several owed turns: oldest first; a passer is skipped for the next owed', () => {
-    const r = run(SAT[1], { films: [demo(SAT[0], 'rocha'), demo(SAT[1], 'ana')] })
+    // Rocha is present at Ana's Democrático, so Rocha's owed turn holds.
+    const films = [demo(SAT[0], 'rocha'), { ...demo(SAT[1], 'ana'), presentIds: ['rocha'] }]
+    const r = run(SAT[1], { films })
     expect(r.owed).toEqual(['rocha', 'ana'])
     expect(next(r)).toEqual({ kind: 'owed', ids: ['rocha'] })
     const passes = [pass(WEEK[2], 'rocha')]
-    const r2 = run(SAT[1], { films: [demo(SAT[0], 'rocha'), demo(SAT[1], 'ana')], passes })
+    const r2 = run(SAT[1], { films, passes })
     expect(r2.owed).toEqual(['ana'])
     expect(next(r2, passes)).toEqual({ kind: 'owed', ids: ['ana'] })
   })
@@ -333,6 +327,131 @@ describe('edge cases (plan 6.4)', () => {
   it('nobody left: everyone passes', () => {
     const passes = PEOPLE.map((id) => pass(WEEK[0], id))
     expect(next(run(EPOCH, { passes }), passes)).toEqual({ kind: 'none', ids: [] })
+  })
+})
+
+describe('owed turns lapse on a second miss (F8)', () => {
+  const BEA_OWED = [W1, W2] // after W2 Bea (absent, turn-holder) is owed, 3 points
+
+  it('owed person present at the next normal screening and choosing it: cleared and reset', () => {
+    const r = run(SAT[2], { films: [...BEA_OWED, W3] })
+    expect(r.owed).toEqual([])
+    expect(r.points.bea).toBe(0)
+  })
+
+  it('owed person present at the next screening someone else chose: still owed', () => {
+    const w3 = film({ screenedOn: SAT[2], assignedId: 'gui', presentIds: ['bea'] })
+    const r = run(SAT[2], { films: [...BEA_OWED, w3] })
+    expect(r.owed).toEqual(['bea'])
+    expect(r.points.bea).toBe(4)
+  })
+
+  it('owed person absent at the next normal screening: the owed turn lapses, points kept', () => {
+    const w3 = film({ screenedOn: SAT[2], assignedId: 'gui', presentIds: ['ana', 'gui'] })
+    const r = run(SAT[2], { films: [...BEA_OWED, w3] })
+    expect(r.owed).toEqual([])
+    expect(r.points.bea).toBe(3)
+  })
+
+  it('absent at the next Democrático where they are turn-holder again: lapses, not owed again', () => {
+    const w3 = film({
+      screenedOn: SAT[2],
+      kind: 'democratico',
+      assignedId: 'gui',
+      turnHolderId: 'bea',
+      presentIds: ['ana', 'gui'],
+    })
+    const r = run(SAT[2], { films: [...BEA_OWED, w3] })
+    expect(r.owed).toEqual([])
+    expect(r.points.bea).toBe(3)
+  })
+
+  it('two owed people, the first absent: only the first lapses', () => {
+    const w3 = film({
+      screenedOn: SAT[2],
+      kind: 'democratico',
+      assignedId: 'gui',
+      turnHolderId: 'rocha',
+      presentIds: ['bea'],
+    })
+    // Bea first in line, Rocha second; at W4 only Rocha is there: Bea lapses.
+    const w4 = film({ screenedOn: SAT[3], assignedId: 'gui', presentIds: ['gui'] })
+    expect(run(SAT[2], { films: [...BEA_OWED, w3] }).owed).toEqual(['bea', 'rocha'])
+    const r = run(SAT[3], { films: [...BEA_OWED, w3, w4] })
+    expect(r.owed).toEqual(['rocha'])
+    expect(r.standings.find((s) => s.profileId === 'rocha')?.owedSince).toBe(SAT[2])
+  })
+
+  it('a pass still clears an owed turn', () => {
+    const r = run(SAT[1], { films: BEA_OWED, passes: [pass(WEEK[2], 'bea')] })
+    expect(r.owed).toEqual([])
+    expect(r.points.bea).toBe(3)
+  })
+})
+
+describe('who is next among those present last time (F7)', () => {
+  const rows = (points: Record<string, number>, owed: string[] = []) =>
+    Object.entries(points).map(([profileId, p]) => ({
+      profileId,
+      points: p,
+      owedRank: owed.includes(profileId) ? owed.indexOf(profileId) + 1 : null,
+      owedSince: owed.includes(profileId) ? SAT[0] : null,
+    }))
+  const none = new Set<string>()
+
+  it('the most points among those present, even if someone absent has more', () => {
+    expect(nextUp(rows({ ana: 9, bea: 3, gui: 2 }), none, null, ['bea', 'gui'])).toEqual({
+      kind: 'points',
+      ids: ['bea'],
+      basis: { kind: 'present', count: 2 },
+    })
+  })
+
+  it('a tie among those present; people outside the rotation are not counted', () => {
+    expect(nextUp(rows({ ana: 9, bea: 3, gui: 3 }), none, null, ['bea', 'gui', 'viewer'])).toEqual({
+      kind: 'tie',
+      ids: ['bea', 'gui'],
+      basis: { kind: 'present', count: 2 },
+    })
+  })
+
+  it('a present passer is skipped; the count is still of those present', () => {
+    const r = nextUp(rows({ ana: 9, bea: 3, gui: 2 }), new Set(['bea']), null, ['bea', 'gui'])
+    expect(r).toEqual({ kind: 'points', ids: ['gui'], basis: { kind: 'present', count: 2 } })
+  })
+
+  it('nobody marked present: everyone, with a note', () => {
+    expect(nextUp(rows({ ana: 9, bea: 3 }), none, null, [])).toEqual({
+      kind: 'points',
+      ids: ['ana'],
+      basis: { kind: 'unmarked' },
+    })
+  })
+
+  it('everyone present passes: everyone else, with a note', () => {
+    const r = nextUp(rows({ ana: 9, bea: 3, gui: 2 }), new Set(['bea', 'gui']), null, [
+      'bea',
+      'gui',
+    ])
+    expect(r).toEqual({ kind: 'points', ids: ['ana'], basis: { kind: 'passed' } })
+  })
+
+  it('an owed turn and a staff decision still win over presence (R2)', () => {
+    expect(nextUp(rows({ ana: 9, bea: 3 }, ['ana']), none, null, ['bea'])).toEqual({
+      kind: 'owed',
+      ids: ['ana'],
+    })
+    expect(nextUp(rows({ ana: 9, bea: 3 }), none, 'ana', ['bea'])).toEqual({
+      kind: 'decided',
+      ids: ['ana'],
+    })
+  })
+
+  it('no screening since the epoch: everyone, no note', () => {
+    expect(nextUp(rows({ ana: 9, bea: 3 }), none, null, null)).toEqual({
+      kind: 'points',
+      ids: ['ana'],
+    })
   })
 })
 
