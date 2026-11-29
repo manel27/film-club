@@ -160,8 +160,16 @@ Deno.test('rotation_standings (SQL) equals computeStandings (TS) on the same dat
     })
     await assertSame('normal with an absent chooser, then a Democrático (second owed turn)')
 
-    // Kwame misses again: still one owed turn. Cinema and Maratona change nothing.
-    await film({ date: '2026-03-14', kind: 'democratico', assigned: VIGGO, holder: KWAME })
+    // F8: Kwame (first in line) misses the next screening, a Democrático where
+    // he is turn-holder again: his owed turn lapses and he isn't owed again.
+    // Tamsin, second in line, is there: hers stays. Cinema and Maratona change nothing.
+    await film({
+      date: '2026-03-14',
+      kind: 'democratico',
+      assigned: VIGGO,
+      holder: KWAME,
+      present: [TAMSIN],
+    })
     await film({ date: '2026-03-14', order: 2, kind: 'cinema', assigned: KWAME, present: [ORLA] })
     await film({
       date: '2026-03-14',
@@ -170,26 +178,80 @@ Deno.test('rotation_standings (SQL) equals computeStandings (TS) on the same dat
       assigned: TAMSIN,
       present: [WREN],
     })
-    await assertSame('owed again, cinema, maratona')
+    await film({
+      date: '2026-03-14',
+      order: 4,
+      kind: 'democratico',
+      assigned: ORLA,
+      holder: WREN,
+      present: [ORLA, TAMSIN],
+    })
+    const lapsed = await assertSame('the first owed misses again: only theirs lapses')
+    const owedIds = (r: typeof lapsed) =>
+      r?.standings.filter((s) => s.owedRank !== null).sort((a, b) => a.owedRank! - b.owedRank!)
+        .map((s) => s.profileId)
+    assertEquals(owedIds(lapsed), [TAMSIN, WREN])
 
-    // A pass clears Kwame's owed turn; staff clear Tamsin's by hand.
-    await pass('2026-03-16', KWAME)
+    // A pass clears Tamsin's owed turn; staff clear Wren's by hand.
+    await pass('2026-03-16', TAMSIN)
     await adjust({
-      profile_id: TAMSIN,
+      profile_id: WREN,
       clear_owed_turn: true,
       effective_at: '2026-03-17T09:00:00Z',
     })
     const cleared = await assertSame('a pass and a manual clear')
-    assertEquals(cleared?.standings.filter((s) => s.owedRank !== null), [])
+    assertEquals(owedIds(cleared), [])
 
+    // Yusuf is owed, is there at the next normal screening and chooses it: cleared.
     await adjust({ profile_id: ORLA, delta: -1, effective_at: '2026-03-21T08:00:00Z' })
     await film({
       date: '2026-03-21',
-      assigned: TAMSIN,
+      kind: 'democratico',
+      assigned: ORLA,
+      holder: YUSUF,
+      present: [ORLA],
+    })
+    await film({
+      date: '2026-03-21',
+      order: 2,
+      assigned: YUSUF,
       present: [ORLA, TAMSIN, KWAME, YUSUF, VIGGO, WREN],
     })
+    assertEquals(owedIds(await assertSame('the owed person chooses: cleared')), [])
+
+    // Viggo is owed, misses the next normal screening: lapses, keeps his points.
+    await film({
+      date: '2026-03-28',
+      kind: 'democratico',
+      assigned: ORLA,
+      holder: VIGGO,
+      present: [ORLA],
+    })
+    const owedViggo = await assertSame('Viggo owed')
+    assertEquals(owedIds(owedViggo), [VIGGO])
+    await film({ date: '2026-04-04', assigned: ORLA, present: [ORLA, WREN] })
+    const viggoLapsed = await assertSame('the owed person misses a normal screening: lapses')
+    assertEquals(owedIds(viggoLapsed), [])
+    const pts = (r: typeof lapsed) => r?.standings.find((s) => s.profileId === VIGGO)?.points
+    assertEquals(pts(viggoLapsed), pts(owedViggo))
+
+    // No same-day lapse: owed at film 1, absent at film 2 on the same date.
+    await film({
+      date: '2026-04-11',
+      kind: 'democratico',
+      assigned: ORLA,
+      holder: VIGGO,
+      present: [ORLA],
+    })
+    await film({ date: '2026-04-11', order: 2, assigned: ORLA, present: [ORLA] })
+    assertEquals(owedIds(await assertSame('no lapse on the day the turn became owed')), [VIGGO])
+    // No attendance marked: the absence isn't known, no lapse.
+    await film({ date: '2026-04-18', assigned: ORLA })
+    assertEquals(owedIds(await assertSame('no lapse without attendance')), [VIGGO])
+    await film({ date: '2026-04-25', assigned: TAMSIN, present: [TAMSIN] })
+    assertEquals(owedIds(await assertSame('a later known absence: lapses')), [])
     await pass('2027-01-04', YUSUF) // far ahead: not counted yet
-    await assertSame('a negative correction, a full house, a future pass')
+    await assertSame('a future pass')
 
     // This week's screening happened today: the coming week is next week.
     await film({ date: lisbonToday(), assigned: ORLA, present: [ORLA, WREN] })

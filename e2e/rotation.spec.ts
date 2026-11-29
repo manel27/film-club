@@ -40,10 +40,14 @@ test('a member sees Next up and passes for the coming week', async ({ page }) =>
     card.getByRole('list', { name: 'Standings' }).getByRole('listitem').first(),
   ).toContainText('Kwame1 pointowed turn (missed the Democrático on 2026/02/07)')
 
-  // Passing clears the owed turn: points decide (Orla has the most).
+  await expect(card).not.toContainText('present at')
+
+  // Passing clears the owed turn: points decide among the 3 present at the
+  // last screening (Orla 4, Yusuf 2, Tamsin 1; Wren and Viggo weren't there).
   await card.getByRole('button', { name: "I can't make it" }).click()
   await expect(card).toContainText("Can't make it: Kwame")
   await expect(card.locator('.next-chooser')).toContainText('Orla')
+  await expect(card).toContainText('From the 3 present at The Long Vote.')
   await expect(card).not.toContainText('owed turn')
   await expect(card.getByRole('button', { name: 'I can make it after all' })).toBeFocused()
 

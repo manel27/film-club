@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthProvider'
 import RequireAuth from '../auth/RequireAuth'
 import NextUpCard from '../components/NextUp'
@@ -53,6 +53,7 @@ function data(over: Partial<RotationData> = {}): RotationData {
         democraticoReason: 'Nobody agreed',
         assignedId: 'p-ada',
         turnHolderId: 'p-bo',
+        presentIds: [ME, 'p-ada'],
       },
     ],
     people: [
@@ -119,16 +120,129 @@ describe('next up', () => {
     ])
   })
 
+  it("an owed pick shows no 'from' note", async () => {
+    renderPage()
+    expect(await card()).not.toHaveTextContent(/present at/)
+  })
+
+  describe('a points pick, from those present at the last screening (F7)', () => {
+    // Today is 2026-11-20 in Lisbon (only Date is faked, so waits still run).
+    const TODAY = '2026-11-20'
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+    const noOwed = [
+      { profileId: ME, points: 2, owedRank: null, owedSince: null },
+      { profileId: 'p-ada', points: 5, owedRank: null, owedSince: null },
+      { profileId: 'p-bo', points: 1, owedRank: null, owedSince: null },
+    ]
+    const film = (screenedOn: string, title: string, presentIds: string[]) => ({
+      id: screenedOn.length + title.length,
+      title,
+      screenedOn,
+      kind: 'normal' as const,
+      assignedId: 'p-ada',
+      turnHolderId: null,
+      presentIds,
+    })
+
+    it('skips absent people with more points and says who it picked from', async () => {
+      fetchRotation.mockResolvedValue(
+        data({
+          standings: noOwed,
+          // Newest first: a planned film (2099) doesn't count, the Vee viewer isn't counted.
+          chosen: [
+            film('2099-01-03', 'Planned', []),
+            film('2026-11-07', 'Last Night', [ME, 'p-bo', 'p-vee']),
+          ],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Quinn')
+      expect(c).toHaveTextContent('From the 2 present at Last Night.')
+    })
+
+    it("a screening dated today is the last one; tomorrow's isn't yet", async () => {
+      fetchRotation.mockResolvedValue(
+        data({
+          standings: noOwed,
+          chosen: [
+            film('2026-11-21', 'Tomorrow', ['p-ada']),
+            film(TODAY, 'Tonight', ['p-bo']),
+            film('2026-11-07', 'Last Night', [ME]),
+          ],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Bo')
+      expect(c).toHaveTextContent('From the 1 present at Tonight.')
+    })
+
+    it('counts only those in the pool: a present passer is skipped and not counted', async () => {
+      fetchRotation.mockResolvedValue(
+        data({
+          standings: noOwed,
+          chosen: [film('2026-11-07', 'Last Night', [ME, 'p-bo'])],
+          passes: [{ weekStart: WEEK, profileId: ME, createdBy: ME }],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Bo')
+      expect(c).toHaveTextContent('From the 1 present at Last Night.')
+    })
+
+    it('falls back to everyone when nobody in the rotation was marked present', async () => {
+      fetchRotation.mockResolvedValue(
+        data({ standings: noOwed, chosen: [film('2026-11-07', 'Last Night', ['p-vee'])] }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Ada')
+      expect(c).toHaveTextContent('No one in the rotation was marked present at Last Night.')
+    })
+
+    it('falls back to everyone when everyone present passes', async () => {
+      fetchRotation.mockResolvedValue(
+        data({
+          standings: noOwed,
+          chosen: [film('2026-11-07', 'Last Night', [ME])],
+          passes: [{ weekStart: WEEK, profileId: ME, createdBy: ME }],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Ada')
+      expect(c).toHaveTextContent('Everyone present at Last Night passed.')
+    })
+
+    it('is as before, with no note, when nothing was screened since the epoch', async () => {
+      fetchRotation.mockResolvedValue(
+        data({ standings: noOwed, chosen: [film('2025-12-27', 'Before Go-live', [ME])] }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Ada')
+      expect(c).not.toHaveTextContent(/present at/)
+    })
+  })
+
   it('shows a tie to talk out, and a staff decision', async () => {
     const tie = data({
       standings: [
         { profileId: 'p-ada', points: 4, owedRank: null, owedSince: null },
-        { profileId: 'p-bo', points: 4, owedRank: null, owedSince: null },
+        { profileId: ME, points: 4, owedRank: null, owedSince: null },
       ],
     })
     fetchRotation.mockResolvedValue(tie)
     renderPage()
-    expect(await card()).toHaveTextContent('Ada / Bo: talk it out')
+    expect(await card()).toHaveTextContent('Ada / Quinn: talk it out')
 
     fetchRotation.mockResolvedValue({
       ...tie,

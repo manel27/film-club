@@ -97,7 +97,8 @@ type Event =
 /**
  * Replays everything since the epoch (plan 6.2). Events run in date order; on
  * the same date passes (placed on their Monday) come first, then adjustments
- * (by id), then films (by day_order). Counted: normal and Democrático films
+ * (by id), then films (by day_order), so a pass or a staff clear dated on a
+ * screening's date applies before that screening. Counted: normal and Democrático films
  * from the epoch to today, adjustments from the epoch to today, passes from
  * the epoch up to the coming week. Null when there is no epoch or it is still
  * in the future.
@@ -136,6 +137,7 @@ export function computeStandings(input: RotationInput): Standings | null {
     return 0
   })
 
+  const members = new Set(input.people)
   const points = new Map<string, number>()
   const owed: { id: string; since: string }[] = [] // oldest first
   const unOwe = (id: string) => {
@@ -154,11 +156,24 @@ export function computeStandings(input: RotationInput): Standings | null {
       if (e.adj.clearOwedTurn) unOwe(profileId)
     } else {
       const { film } = e
+      // F8: first in line and absent again: the owed turn lapses (points kept).
+      // Only a known absence (someone in the rotation marked present), on a later day.
+      const lapsed =
+        owed.length > 0 &&
+        !film.presentIds.includes(owed[0].id) &&
+        film.presentIds.some((id) => members.has(id)) &&
+        owed[0].since < film.screenedOn
+          ? owed.shift()!.id
+          : null
       for (const id of film.presentIds) points.set(id, (points.get(id) ?? 0) + 1)
       if (film.kind === 'normal') {
         points.set(film.assignedId, 0) // after the +1, even if absent
         unOwe(film.assignedId) // they took their turn
-      } else if (film.turnHolderId && !owed.some((o) => o.id === film.turnHolderId)) {
+      } else if (
+        film.turnHolderId &&
+        film.turnHolderId !== lapsed && // just lapsed: not owed again
+        !owed.some((o) => o.id === film.turnHolderId)
+      ) {
         owed.push({ id: film.turnHolderId, since: film.screenedOn }) // nobody resets
       }
     }
@@ -188,23 +203,49 @@ export function orderStandings<T extends Standing>(rows: T[], name: (id: string)
   )
 }
 
+/**
+ * Where a points pick comes from (F7): the rotation members present at the
+ * last counted screening and not passing (count), or everyone when nobody in
+ * the rotation was marked present there ('unmarked') or all of them pass ('passed').
+ */
+export type NextUpBasis =
+  { kind: 'present'; count: number } | { kind: 'unmarked' } | { kind: 'passed' }
+
 export type NextUp =
-  | { kind: 'decided' | 'owed' | 'points'; ids: [string] }
-  | { kind: 'tie'; ids: string[] }
+  | { kind: 'decided' | 'owed'; ids: [string] }
+  | { kind: 'points'; ids: [string]; basis?: NextUpBasis }
+  | { kind: 'tie'; ids: string[]; basis?: NextUpBasis }
   | { kind: 'none'; ids: [] }
 
 /**
  * Who chooses in the coming week (plan 6.2): a staff decision (rotation_next)
- * wins; else the oldest owed turn; else the most points. People passing that
- * week are skipped. Equal top points with no owed turn is a tie.
+ * wins; else the oldest owed turn; else the most points among those present
+ * at the last normal or Democrático screening (`present`; null = none since
+ * the epoch, so everyone). People passing that week are skipped. Equal top
+ * points with no owed turn is a tie. A display rule only: nothing enforces it.
  */
-export function nextUp(rows: Standing[], passing: Set<string>, decided: string | null): NextUp {
+export function nextUp(
+  rows: Standing[],
+  passing: Set<string>,
+  decided: string | null,
+  present: string[] | null = null,
+): NextUp {
   if (decided) return { kind: 'decided', ids: [decided] }
   const free = rows.filter((r) => !passing.has(r.profileId))
   const owed = free.filter((r) => r.owedRank != null).sort((a, b) => a.owedRank! - b.owedRank!)
   if (owed.length > 0) return { kind: 'owed', ids: [owed[0].profileId] }
   if (free.length === 0) return { kind: 'none', ids: [] }
-  const top = Math.max(...free.map((r) => r.points))
-  const ids = free.filter((r) => r.points === top).map((r) => r.profileId)
-  return ids.length === 1 ? { kind: 'points', ids: [ids[0]] } : { kind: 'tie', ids }
+  // rows are rotation members only, so viewers and system profiles never count.
+  const there = present && rows.filter((r) => present.includes(r.profileId))
+  const eligible = there?.filter((r) => !passing.has(r.profileId))
+  let pool = free
+  let basis: NextUpBasis | undefined
+  if (there) {
+    if (there.length === 0) basis = { kind: 'unmarked' }
+    else if (eligible!.length === 0) basis = { kind: 'passed' }
+    else [pool, basis] = [eligible!, { kind: 'present', count: eligible!.length }]
+  }
+  const top = Math.max(...pool.map((r) => r.points))
+  const ids = pool.filter((r) => r.points === top).map((r) => r.profileId)
+  return ids.length === 1 ? { kind: 'points', ids: [ids[0]], basis } : { kind: 'tie', ids, basis }
 }

@@ -7,7 +7,7 @@
 -- Worked example cast: Ana = Orla (admin), Bea = Kwame (member),
 -- Gui = Tamsin (moderator), Rocha = Viggo (placeholder member).
 begin;
-select plan(44);
+select plan(53);
 
 select ok((select c.reloptions @> array['security_invoker=true'] from pg_class c where c.oid = 'public.rotation_standings'::regclass),
   'rotation_standings runs with the caller''s rights (RLS applies)');
@@ -184,6 +184,71 @@ select throws_ok($$update public.app_settings set value = '20260302' where key =
 select is(tests.affected($$update public.app_settings set value = '"2026-03-04"' where key = 'rotation_epoch'$$), 1,
   'the admin can set a valid epoch (any weekday)');
 reset role;
+
+-- ---------------------------------------------------------------- F8: an owed turn lapses on a second miss
+-- (today's screening and the moderator's clear, both dated today, would
+-- otherwise come after these screenings and undo them).
+delete from public.films where title = 'Rotation this week';
+delete from public.rotation_adjustments where reason = 'cleared';
+create temporary view owed as
+select coalesce(string_agg(p.display_name, ', ' order by s.owed_rank), '') as owed
+from public.rotation_standings s join public.profiles p on p.id = s.profile_id
+where s.owed_rank is not null;
+create temporary table bea_before as
+select points from public.rotation_standings where profile_id = tests.profile_id('member');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id) values
+  ('Lapse 1', 2011, '2026-04-11', 'democratico', tests.profile_id('admin'), tests.profile_id('member'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 1' and c.role in ('ana', 'gui');
+select is((select owed from owed), 'Kwame', 'Bea misses her Democrático: owed');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id) values
+  ('Lapse 2', 2012, '2026-04-18', 'democratico', tests.profile_id('admin'), tests.profile_id('placeholder'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 2' and c.role in ('ana', 'bea');
+select is((select owed from owed), 'Kwame, Viggo', 'Bea is there next time: still first; Rocha owed second');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id) values
+  ('Lapse 3', 2013, '2026-04-25', 'democratico', tests.profile_id('admin'), tests.profile_id('member'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 3' and c.role in ('ana', 'rocha');
+select is((select owed from owed), 'Viggo',
+  'Bea (first) misses a Democrático where she is turn-holder again: lapses, not owed again; Rocha keeps his');
+select is((select points from public.rotation_standings where profile_id = tests.profile_id('member')),
+  (select points + 1 from bea_before), 'a lapsed owed turn keeps the points (+1 from Lapse 2 only)');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Lapse 4', 2014, '2026-05-02', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 4' and c.role = 'gui';
+select is((select owed from owed), '', 'Rocha misses the next normal screening: lapses');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id) values
+  ('Lapse 5', 2015, '2026-05-09', 'democratico', tests.profile_id('admin'), tests.profile_id('member')),
+  ('Lapse 6', 2016, '2026-05-16', 'normal', tests.profile_id('member'), null);
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 6' and c.role in ('ana', 'bea');
+select is((select owed from owed), '', 'owed again, then there and choosing a normal screening: cleared');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id, day_order) values
+  ('Lapse 7', 2017, '2026-05-23', 'democratico', tests.profile_id('admin'), tests.profile_id('member'), 1),
+  ('Lapse 8', 2018, '2026-05-23', 'normal', tests.profile_id('moderator'), null, 2);
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 8' and c.role = 'gui';
+select is((select owed from owed), 'Kwame', 'no lapse on the day the turn became owed');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Lapse 9', 2019, '2026-05-30', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, tests.profile_id('viewer') from public.films f where f.title = 'Lapse 9';
+select is((select owed from owed), 'Kwame', 'no lapse when nobody in the rotation is marked present (only a viewer)');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Lapse 10', 2020, '2026-06-06', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 10' and c.role = 'gui';
+select is((select owed from owed), '', 'a known absence on a later day: lapses');
 
 -- ---------------------------------------------------------------- epoch
 update public.app_settings set value = to_jsonb(((now() at time zone 'Europe/Lisbon')::date + 1)::text) where key = 'rotation_epoch';
