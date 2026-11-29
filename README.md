@@ -214,6 +214,33 @@ after the last WSL window closes, and after a restart WSL is off until you open
 it. If WSL isn't running at 00:00 on Sunday, the backup runs as soon as WSL
 next starts.
 
+So Windows starts it too: a **Task Scheduler** task "Film club backup" runs
+every Sunday at 00:00, while you're logged in to Windows. It starts WSL just
+for the backup (about 30 seconds), then WSL shuts down again on its own, so
+nothing keeps running between backups. If the PC was off or you weren't logged
+in, it runs as soon as you next log in. Both may fire on the same Sunday; that's
+harmless (one run at a time, and a second run that day only replaces that day's
+backup once the new one is verified). Nothing runs while the PC is off or
+nobody is logged in to Windows.
+
+- **Create or update the task** (PowerShell on Windows, as yourself, no admin):
+
+  ```powershell
+  $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\conhost.exe' -Argument '--headless C:\Windows\System32\wsl.exe -d Ubuntu -u user-pc -- systemctl --user start film-club-backup.service'
+  $t = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Sunday -At '00:00'
+  $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Hours 2) -MultipleInstances IgnoreNew
+  $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskName 'Film club backup' -Action $a -Trigger $t -Settings $s -Principal $p -Force
+  ```
+
+  `conhost --headless` keeps a console window from flashing up. Replace
+  `Ubuntu` and `user-pc` if your distro or WSL user differ (`wsl -l -v`).
+- **Run it now from Windows:** `Start-ScheduledTask -TaskName 'Film club backup'`;
+  last result: `Get-ScheduledTask -TaskName 'Film club backup' | Get-ScheduledTaskInfo`
+  (`LastTaskResult` 0 means WSL ran the service; the backup's own result is in
+  the log).
+- **Remove it:** `Unregister-ScheduledTask -TaskName 'Film club backup'`.
+
 - **Install** (once; safe to repeat): `bash ~/film-club/scripts/install-backup.sh`.
   It copies `scripts/systemd/film-club-backup.{service,timer}` into
   `~/.config/systemd/user/`, enables the timer and turns on linger.
