@@ -1,7 +1,7 @@
 // @vitest-environment node
 // scripts/backup.sh with fake npx/docker/getent/powershell.exe on PATH: no Docker,
 // no network, no database. The date is injected (FILM_CLUB_BACKUP_DATE).
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -21,9 +21,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 const SCRIPT = fileURLToPath(new URL('./backup.sh', import.meta.url))
 const REPO = path.dirname(path.dirname(SCRIPT))
-const DAY = '2026-11-29'
+const DAY = '2030-01-06' // fixed, not today
 
-// Behaviour picked by FAKE_NPX: ok | fail-data | empty-data | nomarker-data | noauth | fail-once
+// FAKE_NPX: ok | fail-data | empty-data | nomarker-data | noauth | noidentities | fail-once | hang
 const FAKE_NPX = `#!/bin/sh
 echo "$*" >> "$FAKE_DIR/npx.calls"
 out=; data=; prev=
@@ -33,20 +33,23 @@ for a in "$@"; do
   prev=$a
 done
 end='-- PostgreSQL database dump complete'
+[ "$FAKE_NPX" = hang ] && sleep 1
 if [ -n "$data" ]; then
   case $FAKE_NPX in
     fail-data)
       echo 'INSERT INTO "public"."films"' > "$out"
       echo 'A new version of Supabase CLI is available' >&2
       echo 'failed to connect to postgresql://postgres.abc:hunter2@db.example:5432/postgres' >&2
+      echo 'host=db.example PASSWORD=hunter3 token sbp_0123abcdef' >&2
       exit 1 ;;
     fail-once)
       if [ ! -e "$FAKE_DIR/failed" ]; then touch "$FAKE_DIR/failed"; echo 'network blip' >&2; exit 1; fi ;;
     empty-data) : > "$out"; exit 0 ;;
     nomarker-data) printf 'INSERT INTO "auth"."users" VALUES (1);\\n' > "$out"; exit 0 ;;
     noauth) printf 'INSERT INTO "public"."films" VALUES (1);\\n--\\n%s\\n--\\n\\nRESET ALL;\\n' "$end" > "$out"; exit 0 ;;
+    noidentities) printf 'INSERT INTO "auth"."users" VALUES (1);\\n--\\n%s\\n--\\n' "$end" > "$out"; exit 0 ;;
   esac
-  printf 'SET x;\\nINSERT INTO "auth"."users" VALUES (1);\\n--\\n%s\\n--\\n\\n-- \\\\unrestrict k\\n\\nRESET ALL;\\n' "$end" > "$out"
+  printf 'SET x;\\nINSERT INTO "auth"."users" VALUES (1);\\nINSERT INTO "auth"."identities" VALUES (1);\\n--\\n%s\\n--\\n\\n-- \\\\unrestrict k\\n\\nRESET ALL;\\n' "$end" > "$out"
 else
   printf 'CREATE TABLE "public"."films" ();\\n--\\n%s\\n--\\n' "$end" > "$out"
 fi
@@ -81,29 +84,32 @@ beforeEach(() => {
 
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
-/** @param {Record<string, string>} [env] */
-function run(env = {}) {
-  return spawnSync('bash', [SCRIPT], {
-    encoding: 'utf8',
-    env: {
-      PATH: `${fake}:/usr/bin:/bin`,
-      HOME: root,
-      FAKE_DIR: root,
-      FAKE_NPX: 'ok',
-      FILM_CLUB_BACKUP_TARGET: 'local',
-      FILM_CLUB_BACKUP_DIR: dir,
-      FILM_CLUB_BACKUP_DATE: DAY,
-      FILM_CLUB_BACKUP_WAIT: '0',
-      FILM_CLUB_BACKUP_TRIES: '1',
-      FILM_CLUB_BACKUP_RETRY_DELAY: '0',
-      FILM_CLUB_BACKUP_POWERSHELL: path.join(fake, 'powershell.exe'),
-      ...env,
-    },
-  })
+/** @param {Record<string, string | undefined>} [env] */
+function envFor(env = {}) {
+  const all = {
+    PATH: `${fake}:/usr/bin:/bin`,
+    HOME: root,
+    FAKE_DIR: root,
+    FAKE_NPX: 'ok',
+    FILM_CLUB_BACKUP_TARGET: 'local',
+    FILM_CLUB_BACKUP_DIR: dir,
+    FILM_CLUB_BACKUP_DATE: DAY,
+    FILM_CLUB_BACKUP_WAIT: '0',
+    FILM_CLUB_BACKUP_TRIES: '1',
+    FILM_CLUB_BACKUP_RETRY_DELAY: '0',
+    FILM_CLUB_BACKUP_POWERSHELL: path.join(fake, 'powershell.exe'),
+    ...env,
+  }
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined))
 }
+/** @param {Record<string, string | undefined>} [env] */
+const run = (env) => spawnSync('bash', [SCRIPT], { encoding: 'utf8', env: envFor(env) })
 
 const log = () => readFileSync(path.join(dir, 'backup.log'), 'utf8')
-const entries = () => readdirSync(dir).sort()
+const entries = () =>
+  readdirSync(dir)
+    .filter((e) => e !== '.lock')
+    .sort()
 /** The text the fake powershell.exe was asked to show, or null if never called. */
 function notice() {
   const f = path.join(root, 'ps.args')
@@ -114,6 +120,7 @@ function notice() {
 /** @param {...string} names */
 function oldFolders(...names) {
   for (const name of names) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
     mkdirSync(path.join(dir, name), { recursive: true })
     writeFileSync(path.join(dir, name, 'data.sql.gz'), 'old')
   }
@@ -132,8 +139,8 @@ describe('backup.sh', () => {
       expect(statSync(path.join(day, f)).mode & 0o777).toBe(0o600)
     const data = gunzipSync(readFileSync(path.join(day, 'data.sql.gz'))).toString()
     expect(data).toContain('INSERT INTO "auth"."users"')
-    expect(log()).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4} backup 2026-11-29 started/)
-    expect(log()).toContain('backup 2026-11-29 done')
+    expect(log()).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d{4} backup 2030-01-06 started/)
+    expect(log()).toContain('backup 2030-01-06 done')
     expect(notice()).toBeNull()
   })
 
@@ -155,7 +162,8 @@ describe('backup.sh', () => {
     expect(log()).toContain(
       'FAILED: dump of data.sql failed: failed to connect to postgresql://***@db.example',
     )
-    expect(log()).not.toContain('hunter2')
+    expect(log()).toContain('PASSWORD=*** token sbp_***')
+    for (const secret of ['hunter2', 'hunter3', 'sbp_0123']) expect(log()).not.toContain(secret)
     expect(log()).not.toContain('new version')
     const ps = notice()
     expect(ps).toContain("'Film club backup failed'")
@@ -169,7 +177,8 @@ describe('backup.sh', () => {
       'nomarker-data',
       "data.sql.gz is incomplete (no '-- PostgreSQL database dump complete' at the end)",
     ],
-    ['noauth', 'data.sql has no auth.users rows'],
+    ['noauth', 'data.sql has no rows for auth.users auth.identities'],
+    ['noidentities', 'data.sql has no rows for auth.identities'],
   ])('refuses a bad dump (%s)', (mode, reason) => {
     const r = run({ FAKE_NPX: mode })
     expect(r.status).toBe(1)
@@ -187,40 +196,87 @@ describe('backup.sh', () => {
   })
 
   it('keeps the newest 8 dated folders and ignores everything else', () => {
-    const olds = Array.from({ length: 9 }, (_, i) => `2026-0${i + 1}-01`)
-    oldFolders(...olds, 'notes', '2026-1-1', '2026-11-29-copy')
+    const olds = Array.from({ length: 9 }, (_, i) => `2029-0${i + 1}-01`)
+    oldFolders(...olds, 'notes', '2029-1-1', '2030-01-06-copy')
     writeFileSync(path.join(dir, '2020-01-01'), 'a file, not a folder')
     const r = run()
     expect(r.status, r.stderr).toBe(0)
     expect(entries()).toEqual([
       '2020-01-01',
-      '2026-03-01',
-      '2026-04-01',
-      '2026-05-01',
-      '2026-06-01',
-      '2026-07-01',
-      '2026-08-01',
-      '2026-09-01',
-      '2026-1-1',
-      '2026-11-29',
-      '2026-11-29-copy',
+      '2029-03-01',
+      '2029-04-01',
+      '2029-05-01',
+      '2029-06-01',
+      '2029-07-01',
+      '2029-08-01',
+      '2029-09-01',
+      '2029-1-1',
+      DAY,
+      '2030-01-06-copy',
       'backup.log',
       'notes',
     ])
-    expect(log()).toContain('deleted old backup 2026-01-01')
+    expect(log()).toContain('deleted old backup 2029-01-01')
+    expect(log()).toContain('deleted old backup 2029-02-01')
+  })
+
+  it('never deletes the backup just made, even when newer folders exist', () => {
+    const newer = Array.from({ length: 9 }, (_, i) => `2030-0${i + 1}-15`)
+    oldFolders(...newer)
+    expect(run().status).toBe(0)
+    expect(entries()).toEqual([DAY, ...newer.slice(2), 'backup.log'])
+    expect(readdirSync(path.join(dir, DAY)).sort()).toEqual(['data.sql.gz', 'schema.sql.gz'])
   })
 
   it('honours FILM_CLUB_BACKUP_KEEP', () => {
-    oldFolders('2026-01-01', '2026-02-01')
+    oldFolders('2029-01-01', '2029-02-01')
     expect(run({ FILM_CLUB_BACKUP_KEEP: '2' }).status).toBe(0)
-    expect(entries()).toEqual(['2026-02-01', DAY, 'backup.log'])
+    expect(entries()).toEqual(['2029-02-01', DAY, 'backup.log'])
   })
 
   it('never deletes old backups when the new one failed', () => {
-    const olds = Array.from({ length: 9 }, (_, i) => `2026-0${i + 1}-01`)
+    const olds = Array.from({ length: 9 }, (_, i) => `2029-0${i + 1}-01`)
     oldFolders(...olds)
     expect(run({ FAKE_NPX: 'empty-data' }).status).toBe(1)
     expect(entries()).toEqual([...olds, 'backup.log'])
+  })
+
+  it('cleans up after a killed run, putting back a folder caught mid-swap', () => {
+    oldFolders('.incomplete-2030-01-06.abc', '.replaced-2029-12-30.xyz/2029-12-30')
+    oldFolders('.replaced-2029-12-23.xyz/2029-12-23', '2029-12-23')
+    expect(run().status).toBe(0)
+    expect(readdirSync(dir).filter((e) => e.startsWith('.') && e !== '.lock')).toEqual([])
+    expect(entries()).toEqual(['2029-12-23', '2029-12-30', DAY, 'backup.log'])
+    expect(readFileSync(path.join(dir, '2029-12-30', 'data.sql.gz'), 'utf8')).toBe('old')
+    expect(log()).toContain('restored 2029-12-30 from an interrupted run')
+  })
+
+  it('logs and notifies when stopped by SIGTERM (timeout or shutdown)', async () => {
+    const child = spawn('bash', [SCRIPT], { env: envFor({ FAKE_NPX: 'hang' }) })
+    const done = new Promise((resolve) => child.on('exit', resolve))
+    while (!existsSync(path.join(root, 'npx.calls'))) await new Promise((r) => setTimeout(r, 20))
+    child.kill('SIGTERM')
+    expect(await done).toBe(1)
+    expect(log()).toContain('FAILED: stopped by a signal')
+    expect(notice()).toContain('stopped by a signal')
+    expect(entries()).toEqual(['backup.log'])
+  })
+
+  it('makes an existing backups-only folder private', () => {
+    oldFolders('2029-01-01')
+    chmodSync(dir, 0o755)
+    expect(run().status).toBe(0)
+    expect(statSync(dir).mode & 0o777).toBe(0o700)
+  })
+
+  it('refuses, without changing it, a shared folder that holds other files', () => {
+    oldFolders('notes')
+    chmodSync(dir, 0o755)
+    const r = run()
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('is not private (mode 755) and holds other files (notes)')
+    expect(statSync(dir).mode & 0o777).toBe(0o755)
+    expect(entries()).toEqual(['notes'])
   })
 
   it('a same-day rerun replaces that folder only once the new backup is verified', () => {
@@ -258,8 +314,10 @@ describe('backup.sh', () => {
     [{ FILM_CLUB_BACKUP_DIR: REPO }, 'FILM_CLUB_BACKUP_DIR must be outside the repository'],
     [{ FILM_CLUB_BACKUP_KEEP: '0' }, 'FILM_CLUB_BACKUP_KEEP must be a whole number from 1 to 999'],
     [{ FILM_CLUB_BACKUP_KEEP: 'all' }, 'FILM_CLUB_BACKUP_KEEP must be a whole number'],
-    [{ FILM_CLUB_BACKUP_DATE: '29/11/2026' }, 'FILM_CLUB_BACKUP_DATE must be YYYY-MM-DD'],
-    [{ FILM_CLUB_BACKUP_DATE: '../../etc' }, 'FILM_CLUB_BACKUP_DATE must be YYYY-MM-DD'],
+    [{ FILM_CLUB_BACKUP_DATE: '06/01/2030' }, 'FILM_CLUB_BACKUP_DATE must be a real date'],
+    [{ FILM_CLUB_BACKUP_DATE: '../../etc' }, 'FILM_CLUB_BACKUP_DATE must be a real date'],
+    [{ FILM_CLUB_BACKUP_DATE: '2026-13-45' }, 'FILM_CLUB_BACKUP_DATE must be a real date'],
+    [{ FILM_CLUB_BACKUP_DATE: '2030-02-30' }, 'FILM_CLUB_BACKUP_DATE must be a real date'],
     [{ FILM_CLUB_BACKUP_TARGET: 'prod' }, 'FILM_CLUB_BACKUP_TARGET must be remote or local'],
     [{ FILM_CLUB_BACKUP_TRIES: '0' }, 'FILM_CLUB_BACKUP_TRIES must be at least 1'],
   ])('refuses bad settings %o', (env, reason) => {
@@ -269,6 +327,36 @@ describe('backup.sh', () => {
     expect(notice()).toContain(reason)
     expect(existsSync(dir)).toBe(false)
     expect(existsSync(path.join(root, 'npx.calls'))).toBe(false)
+  })
+
+  it('creates nothing when refusing a folder inside the repository', () => {
+    const inRepo = path.join(REPO, 'bk-test-should-not-exist')
+    const r = run({ FILM_CLUB_BACKUP_DIR: inRepo })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('must be outside the repository')
+    expect(existsSync(inRepo)).toBe(false)
+  })
+
+  it('a local drill defaults to ~/film-club-backups-local and refuses the real folder', () => {
+    expect(run({ FILM_CLUB_BACKUP_DIR: undefined }).status).toBe(0)
+    expect(readdirSync(path.join(root, 'film-club-backups-local'))).toContain(DAY)
+    expect(existsSync(path.join(root, 'film-club-backups'))).toBe(false)
+    const r = run({ FILM_CLUB_BACKUP_DIR: path.join(root, 'film-club-backups') })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain('a local-stack backup must not go into')
+    expect(existsSync(path.join(root, 'film-club-backups'))).toBe(false)
+  })
+
+  it('shows only printable ASCII in the notification, the full text on stderr', () => {
+    const r = run({ FILM_CLUB_BACKUP_KEEP: 'it’s 八' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain("not 'it’s 八'")
+    const line =
+      notice()
+        ?.split('\n')
+        .find((l) => l.includes('ShowBalloonTip')) ?? ''
+    expect(line).toContain("not ''its ''")
+    expect(line).toMatch(/^[\x20-\x7e]+$/)
   })
 
   it('refuses the home folder itself', () => {

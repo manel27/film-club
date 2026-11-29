@@ -23,6 +23,8 @@ case ${1-} in
     ;;
   --uninstall)
     systemctl --user disable --now film-club-backup.timer 2>/dev/null || true
+    systemctl --user stop film-club-backup.service 2>/dev/null || true
+    systemctl --user reset-failed film-club-backup.service film-club-backup.timer 2>/dev/null || true
     rm -f "$UNITS/film-club-backup.service" "$UNITS/film-club-backup.timer"
     systemctl --user daemon-reload
     echo "Removed. Backups in ~/film-club-backups are kept. Linger is left on" \
