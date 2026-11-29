@@ -175,6 +175,137 @@ Merging to `main` deploys the site to GitHub Pages automatically. Database
 changes (`supabase/migrations/`) and Edge Functions are **not** deployed
 automatically: they are pushed by hand, and only with the owner's OK.
 
+## Weekly backup
+
+Every Sunday at 00:00 Lisbon time a timer on the owner's PC (WSL) runs
+`scripts/backup.sh`, which saves the hosted database into
+`~/film-club-backups/<YYYY-MM-DD>/`:
+
+- `schema.sql.gz`: tables, functions, policies of the project's own schemas
+  (`public`, `app`). Supabase's own schemas (`auth`, `storage`, ...) are left
+  out by the CLI because a Supabase project creates them itself.
+- `data.sql.gz`: the rows of every schema except Supabase's internal ones, so
+  `public` **and** `auth` (`auth.users`, `auth.identities`): after a restore
+  everyone can still log in with their password. The CLI's default data dump
+  already includes `auth` (only `auth.schema_migrations` is left out); the
+  script refuses a data dump without `auth.users` and `auth.identities` rows.
+
+**These files hold every member's email address and password hash.** They stay
+private (folder `700`, files `600`); never commit, upload or share them.
+
+The backup just made plus the 7 newest other dated folders are kept; older ones
+are deleted, but only after the new backup is complete. Other files in
+`~/film-club-backups` are never touched. Each file is written to a temporary
+folder first and checked (not empty, valid gzip, ends with pg_dump's
+`-- PostgreSQL database dump complete`) before it replaces anything; a second
+run on the same day replaces that day's folder only once the new one passed.
+The script waits up to 10 minutes for Docker (the CLI runs `pg_dump` in a
+container) and the network, then tries the dump 3 times, a minute apart; if
+that fails, systemd tries the whole run again after 30 minutes, up to 3 times
+a day. Each failure shows a Windows notification **"Film club backup failed"**
+with the reason. Successes are silent. Everything goes to
+`~/film-club-backups/backup.log`. It uses the project the repo is linked to
+(`npx supabase link`) and the CLI's own login; the script never reads either.
+
+**When it runs:** the timer only fires while WSL is running. "Linger" (turned
+on by the installer) keeps your user's services going without a terminal open,
+but it does not start or keep WSL running: Windows shuts WSL down a while
+after the last WSL window closes, and after a restart WSL is off until you open
+it. If WSL isn't running at 00:00 on Sunday, the backup runs as soon as WSL
+next starts.
+
+- **Install** (once; safe to repeat): `bash ~/film-club/scripts/install-backup.sh`.
+  It copies `scripts/systemd/film-club-backup.{service,timer}` into
+  `~/.config/systemd/user/`, enables the timer and turns on linger.
+- **Uninstall:** `bash ~/film-club/scripts/install-backup.sh --uninstall`
+  (backups are kept).
+- **See the timer:** `systemctl --user list-timers film-club-backup.timer`;
+  last run: `systemctl --user status film-club-backup.service`.
+- **See the log:** `tail -n 20 ~/film-club-backups/backup.log`.
+- **Run it now:** `systemctl --user start film-club-backup.service` (or
+  `bash ~/film-club/scripts/backup.sh` in a terminal).
+- **Settings** (environment variables, documented at the top of the script):
+  folder, how many to keep, and `FILM_CLUB_BACKUP_TARGET=local` to back up the
+  local stack instead. A local backup goes to `~/film-club-backups-local`, and
+  the script refuses to put one into `~/film-club-backups`, so a test never
+  mixes with (or rotates away) the real backups.
+
+### Restore drill (local stack; do it every few months)
+
+This proves a backup can be restored, without touching the hosted project.
+`psql` runs inside the local database container, so nothing needs installing.
+The data must go into **empty** tables: `db reset --no-seed` gives exactly
+that. `-1` runs the whole file as one transaction, so a restore either loads
+everything or nothing.
+
+```bash
+cd ~/film-club
+npx supabase start -x mailpit
+npx supabase db reset --local --no-seed   # migrations only, empty tables
+B=~/film-club-backups/2026-12-06          # the backup to test
+gzip -dc "$B/data.sql.gz" |
+  docker exec -i supabase_db_film-club psql -U postgres -d postgres -v ON_ERROR_STOP=1 -1 -q -o /dev/null
+# Row counts:
+docker exec -i supabase_db_film-club psql -U postgres -d postgres -At <<'SQL'
+SELECT format('SELECT %L, count(*) FROM %I.%I', schemaname || '.' || tablename, schemaname, tablename)
+FROM pg_tables WHERE schemaname = 'public' OR (schemaname = 'auth' AND tablename IN ('users', 'identities'))
+ORDER BY 1 \gexec
+SQL
+npx supabase db reset --local             # back to the synthetic seed: no member data stays
+npx supabase stop
+```
+
+No output from the restore line means it worked. Compare the counts with the
+Table Editor in the Supabase dashboard: they match, give or take whatever
+changed since the backup's date (new scores, comments...). If the migrations
+in the repo are newer than the backup, the data may not fit; check out the
+commit from the backup's date first.
+
+### Disaster restore (into a new Supabase project)
+
+1. Create a new project in the Supabase dashboard and note its database
+   password. **Connect** → **Session pooler** gives its connection string; it
+   shows `[YOUR-PASSWORD]` where your password goes: replace it, brackets
+   included.
+2. Start the local stack (`npx supabase start -x mailpit`): only for its `psql`.
+3. Load the schema, then the data, each as one transaction. The connection
+   string holds the password, so it is typed in (not saved in a file or the
+   shell history) and handed to the container as an environment variable, not
+   on a command line:
+
+   ```bash
+   read -rs DB_URL && export DB_URL   # paste the connection string, then Enter
+   B=~/film-club-backups/2026-12-06
+   for f in schema data; do
+     gzip -dc "$B/$f.sql.gz" | docker exec -i -e DB_URL supabase_db_film-club \
+       sh -c 'psql "$DB_URL" -v ON_ERROR_STOP=1 -1 -q -o /dev/null' || break
+   done
+   unset DB_URL
+   ```
+
+   The new project must be empty (nothing created in it yet). The data file
+   starts with `SET session_replication_role = replica`, so triggers don't
+   fire twice while rows go in. A schema dump made from the **local** stack
+   also creates the `tests` schema and the `pgtap` extension (the local test
+   helpers); backups of the hosted project don't have them.
+
+4. Point the repo at the new project and record that its migrations are
+   already in place (the schema came from the backup, so `db push` must not
+   run them again). Do this with the repo checked out at the backup's date, so
+   only migrations the backup contains are marked:
+
+   ```bash
+   npx supabase link --project-ref <new-project-ref>
+   npx supabase migration repair --remote --status applied \
+     $(ls supabase/migrations | sed -n 's/^\([0-9]*\)_.*\.sql$/\1/p')
+   npx supabase migration list --remote   # every version shows on both sides
+   ```
+
+5. Not in the backup, so set again by hand: Edge Functions and their secrets
+   (TMDB token), Auth settings (site URL, redirect URLs, email), and the
+   GitHub variables and secrets that hold the project URL and keys (deploy and
+   keep-alive).
+
 ## Secret scanning
 
 Commits are scanned by [gitleaks](https://github.com/gitleaks/gitleaks) both

@@ -1,0 +1,11 @@
+[Unit]
+Description=Film club weekly database backup, Sundays 00:00 Lisbon time
+
+[Timer]
+# An explicit zone: this PC runs on Europe/London time.
+OnCalendar=Sun *-*-* 00:00:00 Europe/Lisbon
+# If the PC (or WSL) was off at that moment, run at the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

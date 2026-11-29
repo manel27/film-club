@@ -1,0 +1,21 @@
+[Unit]
+Description=Film club weekly database backup (scripts/backup.sh)
+# With Restart= below: at most 4 starts a day (the run plus 3 retries).
+StartLimitIntervalSec=1d
+StartLimitBurst=4
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/film-club
+# nvm's Node and npx: when npx isn't on PATH, backup.sh loads the version in .nvmrc
+# from $NVM_DIR, so a Node upgrade needs no change here.
+Environment=NVM_DIR=%h/.nvm
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/film-club/scripts/backup.sh
+# backup.sh waits up to 10 min for Docker and DNS, then tries the dump up to 3 times.
+TimeoutStartSec=2h
+# Still failing (e.g. the PC woke up offline): try again in 30 minutes.
+Restart=on-failure
+RestartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
