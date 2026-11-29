@@ -61,6 +61,15 @@ describe('choosers', () => {
     expect(chooserForKind('p-ada', 'normal', 'maratona', people)).toBe('p-ada')
     expect(chooserForKind('p-ada', 'normal', 'cinema', people)).toBe('p-ada')
   })
+
+  it('uses me (Add film) as the default for kinds without their own', () => {
+    expect(chooserForKind('', 'normal', 'normal', people, 'p-ada')).toBe('p-ada')
+    expect(chooserForKind('p-ada', 'normal', 'maratona', people, 'p-ada')).toBe('p-manel')
+    expect(chooserForKind('p-manel', 'maratona', 'cinema', people, 'p-ada')).toBe('p-cinema')
+    expect(chooserForKind('p-cinema', 'cinema', 'democratico', people, 'p-ada')).toBe('p-ada')
+    // A person picked by hand still stays.
+    expect(chooserForKind('p-manel', 'normal', 'cinema', people, 'p-ada')).toBe('p-manel')
+  })
 })
 
 describe('alreadyWatched', () => {

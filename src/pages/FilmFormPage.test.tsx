@@ -121,6 +121,40 @@ describe('add / edit film page', () => {
     )
   })
 
+  it('adds a film chosen by the logged-in person by default; kinds keep their own defaults', async () => {
+    const me: Person = { id: 'profile-1', name: 'Quinn', colour: null, isSystem: false }
+    api.fetchPeopleList.mockResolvedValue([...PEOPLE, me])
+    const router = renderPage('moderator')
+    const chosenBy = await screen.findByLabelText('Chosen by')
+    expect(chosenBy).toHaveValue('profile-1')
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'cinema' } })
+    expect(chosenBy).toHaveValue('p-cinema')
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'maratona' } })
+    expect(chosenBy).toHaveValue('p-manel')
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'normal' } })
+    expect(chosenBy).toHaveValue('profile-1')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Not on TMDB? Save without TMDB' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Home Movie' } })
+    fireEvent.change(screen.getByLabelText('Release year'), { target: { value: '2005' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/films/99'))
+    expect(api.saveFilm).toHaveBeenCalledWith(
+      expect.objectContaining<Partial<FilmSaveBody>>({ assigned_id: 'profile-1' }),
+    )
+    // The film page shows it once (components/Toast.tsx).
+    expect(router.state.location.state).toEqual({ toast: 'New film was added' })
+  })
+
+  it('never defaults to the logged-in person when they are a system profile', async () => {
+    api.fetchPeopleList.mockResolvedValue([
+      ...PEOPLE,
+      { id: 'profile-1', name: 'Sheet archive', colour: null, isSystem: true },
+    ])
+    renderPage('admin')
+    expect(await screen.findByLabelText('Chosen by')).toHaveValue('')
+  })
+
   it('blocks Save while the film is a duplicate (saving without TMDB)', async () => {
     api.findDuplicates.mockResolvedValue([
       { id: 3, title: 'Glass River', screened_on: '2026-01-24', kind: 'cinema' },
@@ -210,7 +244,7 @@ describe('add / edit film page', () => {
     api.findDuplicates.mockResolvedValue([
       { id: 5, title: 'Glass River', screened_on: '2026-01-10', kind: 'democratico' },
     ])
-    renderPage('moderator', '/films/5/edit')
+    const router = renderPage('moderator', '/films/5/edit')
     expect(await screen.findByRole('heading', { name: 'Edit film' })).toBeInTheDocument()
     expect(await screen.findByText('Glass River')).toBeInTheDocument()
     expect(screen.getByLabelText('Screening date')).toHaveValue('2026-01-10')
@@ -236,6 +270,9 @@ describe('add / edit film page', () => {
         democratico_reason: 'New reason',
       }),
     )
+    await waitFor(() => expect(router.state.location.pathname).toBe('/films/99'))
+    // No "New film was added" after an edit.
+    expect(router.state.location.state).toBeNull()
   })
 
   it('shows the reason field only for a Democrático, keeps its text across kind changes, saves it only as one', async () => {

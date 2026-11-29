@@ -24,6 +24,10 @@ const SEARCH_DELAY_MS = 350
 
 const byName = (a: Person, b: Person) => a.name.localeCompare(b.name)
 
+/** The logged-in person's id if they can choose films (never a system profile); '' otherwise. */
+const chooserId = (people: Person[], id: string | undefined) =>
+  people.some((p) => !p.isSystem && p.id === id) ? id! : ''
+
 /** Add film (#/films/new) and edit film (#/films/:id/edit). Staff only; the server checks too. */
 export default function FilmFormPage() {
   const { id } = useParams()
@@ -34,6 +38,7 @@ function FilmForm({ id }: { id: string | undefined }) {
   const filmId = id === undefined ? undefined : /^\d+$/.test(id) ? Number(id) : NaN
   const { profile } = useAuth()
   const isStaff = permissions(profile, false).isStaff
+  const myId = profile?.id
   const navigate = useNavigate()
   const back = filmId === undefined ? '/' : `/films/${id}`
 
@@ -57,7 +62,7 @@ function FilmForm({ id }: { id: string | undefined }) {
             year: '',
             screenedOn: comingSaturday(),
             kind: 'normal' as FilmKind,
-            assignedId: '',
+            assignedId: chooserForKind('', 'normal', 'normal', list, chooserId(list, myId)),
             turnHolderId: '',
             reason: '',
           },
@@ -100,7 +105,7 @@ function FilmForm({ id }: { id: string | undefined }) {
     return () => {
       current = false
     }
-  }, [isStaff, filmId])
+  }, [isStaff, filmId, myId])
 
   if (!isStaff) {
     return (
@@ -137,8 +142,14 @@ function FilmForm({ id }: { id: string | undefined }) {
       <Fields
         filmId={filmId}
         people={people}
+        me={filmId === undefined ? chooserId(people, myId) : ''}
         initial={form}
-        onSaved={(saved) => navigate(`/films/${saved}`)}
+        onSaved={(saved) =>
+          navigate(
+            `/films/${saved}`,
+            filmId === undefined ? { state: { toast: 'New film was added' } } : undefined,
+          )
+        }
       />
     </Shell>
   )
@@ -167,11 +178,14 @@ function Shell({
 function Fields({
   filmId,
   people,
+  me,
   initial,
   onSaved,
 }: {
   filmId: number | undefined
   people: Person[]
+  /** Add film: the logged-in person, the default chooser; '' when editing. */
+  me: string
   initial: FilmFormState
   onSaved: (id: number) => void
 }) {
@@ -314,7 +328,7 @@ function Fields({
           value={s.kind}
           onChange={(e) => {
             const kind = e.target.value as FilmKind
-            set({ kind, assignedId: chooserForKind(s.assignedId, s.kind, kind, people) })
+            set({ kind, assignedId: chooserForKind(s.assignedId, s.kind, kind, people, me) })
           }}
         >
           {KINDS.map((k) => (

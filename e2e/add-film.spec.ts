@@ -49,11 +49,34 @@ test('a moderator adds a film from TMDB; watched films cannot be picked', async 
   await search.fill('lighthouse')
   await page.getByRole('button', { name: /E2E Lighthouse Keeper \(2014\)/ }).click()
   await page.getByLabel('Screening date').fill(DAY)
+  // Defaults to the logged-in moderator.
+  await expect(page.getByLabel('Chosen by').locator('option:checked')).toHaveText('Tamsin')
   await page.getByLabel('Chosen by').selectOption({ label: 'Kwame' })
   await page.screenshot({ path: `${SCREENSHOTS}/add-film.png`, fullPage: true })
   await page.getByRole('button', { name: 'Save' }).click()
 
   await expect(page.getByRole('heading', { name: STUB_TITLE })).toBeVisible()
+  const toast = page.getByRole('status').filter({ hasText: 'New film was added' })
+  await expect(toast).toBeVisible()
+  // Bottom-right, inside a 360px phone, in every theme, without sideways scroll.
+  await page.setViewportSize({ width: 360, height: 740 })
+  for (const theme of ['letterboxd', 'superman', 'batman']) {
+    await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)
+    const box = (await toast.boundingBox())!
+    expect(box.x + box.width, theme).toBeLessThanOrEqual(360)
+    expect(box.y + box.height, theme).toBeLessThanOrEqual(740)
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(overflow, theme).toBe(0)
+  }
+  await page.screenshot({ path: `${SCREENSHOTS}/film-added-toast.png` })
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await expect(toast).toBeHidden({ timeout: 7000 })
+  // Not again on reload.
+  await page.reload()
+  await expect(page.getByRole('heading', { name: STUB_TITLE })).toBeVisible()
+  await expect(page.getByText('New film was added')).toHaveCount(0)
   await expect(page.getByText('O Faroleiro')).toBeVisible()
   await expect(page.getByText('Stub Director')).toBeVisible()
   await expect(page.getByText(slashed(DAY))).toBeVisible()
@@ -66,6 +89,7 @@ test('a moderator adds a film from TMDB; watched films cannot be picked', async 
   await page.getByLabel('Screening date').fill(LATER_DAY)
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText(slashed(LATER_DAY))).toBeVisible()
+  await expect(page.getByText('New film was added')).toHaveCount(0)
 })
 
 test('a duplicate saved without TMDB is blocked', async ({ page }) => {
