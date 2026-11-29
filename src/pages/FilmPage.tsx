@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
+import { Toast } from '../components/Toast'
 import { useAuth } from '../auth/authContext'
 import { fetchFilm, filmWrites, type FilmDetailData, type FilmRecord } from '../films/api'
 import { errorMessage, parseScore, permissions } from '../films/filmDetail'
@@ -37,7 +46,13 @@ function useFocusLater() {
 /** A film's page (#/films/:id). Keyed by id, so nothing carries over between films. */
 export default function FilmPage() {
   const { id = '' } = useParams()
-  return <Film key={id} id={id} />
+  // Keyed together, so the toast doesn't follow you to another film.
+  return (
+    <Fragment key={id}>
+      <Film id={id} />
+      <Toast />
+    </Fragment>
+  )
 }
 
 function Film({ id }: { id: string }) {

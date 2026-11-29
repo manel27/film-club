@@ -103,16 +103,19 @@ export function defaultChooser(kind: FilmKind, people: Person[]): string {
   return ''
 }
 
-/** The chooser after the kind changes: a default replaces an empty choice or the old kind's default. */
+/**
+ * The chooser after the kind changes: a default replaces an empty choice or the old kind's default.
+ * `me` (Add film only) is the default for kinds without one of their own.
+ */
 export function chooserForKind(
   assignedId: string,
   from: FilmKind,
   to: FilmKind,
   people: Person[],
+  me = '',
 ): string {
-  return !assignedId || assignedId === defaultChooser(from, people)
-    ? defaultChooser(to, people)
-    : assignedId
+  const fallback = (kind: FilmKind) => defaultChooser(kind, people) || me
+  return !assignedId || assignedId === fallback(from) ? fallback(to) : assignedId
 }
 
 /** "Already watched on 2026/01/10 (Cinema)". */
@@ -174,6 +177,10 @@ export function toSaveBody(
   const democratico = s.kind === 'democratico'
   if (democratico && !s.turnHolderId && filmId === undefined) {
     return { error: 'Choose whose turn it was.' }
+  }
+  // film-save refuses this too.
+  if (democratico && s.turnHolderId === s.assignedId) {
+    return { error: "The chooser can't also be the one whose turn it was." }
   }
   const reason = democratico ? normaliseReason(s.reason) : null
   if (reasonLength(reason) > REASON_MAX) {
