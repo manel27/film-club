@@ -179,6 +179,17 @@ describe('film page', () => {
     expect(screen.queryByText(/Unknown reason|Why:/)).toBeNull()
   })
 
+  it('shows a toast passed in navigation state, and drops it on another film', async () => {
+    const router = renderPage('member', '/films/4')
+    await screen.findByRole('heading', { name: 'Glass River' })
+    await act(() => router.navigate('/films/5', { state: { toast: 'New film was added' } }))
+    expect(await screen.findByText('New film was added')).toBeInTheDocument()
+    expect(screen.getAllByText('New film was added')).toHaveLength(1)
+    await act(() => router.navigate('/films/6'))
+    await screen.findByRole('heading', { name: 'Glass River' })
+    expect(screen.queryByText('New film was added')).not.toBeInTheDocument()
+  })
+
   it('shows "not found" for an unknown film, with a way back', async () => {
     fetchFilm.mockResolvedValueOnce(null)
     const router = renderPage()

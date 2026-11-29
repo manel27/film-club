@@ -1,7 +1,7 @@
 import { act, render, screen } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Toast, TOAST_MS } from './Toast'
+import { Toast, TOAST_DELAY_MS, TOAST_MS } from './Toast'
 
 function renderAt(state: unknown) {
   const router = createMemoryRouter([{ path: '/', element: <Toast /> }], {
@@ -21,7 +21,9 @@ describe('Toast', () => {
     renderAt({ toast: 'New film was added' })
     // The region exists first, then gets the text, so it is announced.
     expect(screen.getByRole('status')).toBeEmptyDOMElement()
-    act(() => vi.advanceTimersByTime(0))
+    act(() => vi.advanceTimersByTime(TOAST_DELAY_MS - 1))
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    act(() => vi.advanceTimersByTime(1))
     expect(screen.getByRole('status')).toHaveTextContent('New film was added')
     // Dropped from the history entry, so a reload or Back doesn't show it again.
     expect(window.history.state).toEqual({ usr: null, key: 'k' })

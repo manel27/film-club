@@ -178,6 +178,15 @@ describe('toSaveBody', () => {
     })
   })
 
+  it('refuses a Democrático whose chooser is also the turn-holder, on add and edit', () => {
+    const same = { ...base, kind: 'democratico' as const, turnHolderId: base.assignedId }
+    const error = { error: "The chooser can't also be the one whose turn it was." }
+    expect(toSaveBody(same)).toEqual(error)
+    expect(toSaveBody(same, 3)).toEqual(error)
+    // Other kinds drop the turn-holder, so no clash.
+    expect('body' in toSaveBody({ ...same, kind: 'normal' })).toBe(true)
+  })
+
   it("normalises a Democrático's reason and sends it only for a Democrático", () => {
     const demo = { ...base, kind: 'democratico' as const, turnHolderId: 'p-manel' }
     expect(toSaveBody({ ...demo, reason: ' \u200bNobody\n\t agreed\ufeff ' })).toMatchObject({

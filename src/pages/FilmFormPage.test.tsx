@@ -146,6 +146,25 @@ describe('add / edit film page', () => {
     expect(router.state.location.state).toEqual({ toast: 'New film was added' })
   })
 
+  it('refuses a Democrático whose chooser is also the turn-holder, keeping both fields', async () => {
+    const me: Person = { id: 'profile-1', name: 'Quinn', colour: null, isSystem: false }
+    api.fetchPeopleList.mockResolvedValue([...PEOPLE, me])
+    renderPage('moderator')
+    fireEvent.click(await screen.findByRole('button', { name: 'Not on TMDB? Save without TMDB' }))
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Home Movie' } })
+    fireEvent.change(screen.getByLabelText('Release year'), { target: { value: '2005' } })
+    fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'democratico' } })
+    expect(screen.getByLabelText('Chosen by')).toHaveValue('profile-1')
+    fireEvent.change(screen.getByLabelText(/Whose turn/), { target: { value: 'profile-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "The chooser can't also be the one whose turn it was.",
+    )
+    expect(api.saveFilm).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Chosen by')).toHaveValue('profile-1')
+    expect(screen.getByLabelText(/Whose turn/)).toHaveValue('profile-1')
+  })
+
   it('never defaults to the logged-in person when they are a system profile', async () => {
     api.fetchPeopleList.mockResolvedValue([
       ...PEOPLE,

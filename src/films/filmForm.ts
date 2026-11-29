@@ -178,6 +178,10 @@ export function toSaveBody(
   if (democratico && !s.turnHolderId && filmId === undefined) {
     return { error: 'Choose whose turn it was.' }
   }
+  // film-save refuses this too.
+  if (democratico && s.turnHolderId === s.assignedId) {
+    return { error: "The chooser can't also be the one whose turn it was." }
+  }
   const reason = democratico ? normaliseReason(s.reason) : null
   if (reasonLength(reason) > REASON_MAX) {
     return { error: `Keep the reason to ${REASON_MAX} characters or fewer.` }
