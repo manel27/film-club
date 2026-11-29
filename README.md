@@ -235,6 +235,7 @@ nobody is logged in to Windows.
 
   `conhost --headless` keeps a console window from flashing up. Replace
   `Ubuntu` and `user-pc` if your distro or WSL user differ (`wsl -l -v`).
+
 - **Run it now from Windows:** `Start-ScheduledTask -TaskName 'Film club backup'`;
   last result: `Get-ScheduledTask -TaskName 'Film club backup' | Get-ScheduledTaskInfo`
   (`LastTaskResult` 0 means WSL ran the service; the backup's own result is in
