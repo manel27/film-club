@@ -37,6 +37,7 @@ export function NextUp({ rotation }: { rotation: Rotation }) {
     const passing = new Set(data.passes.filter((p) => p.weekStart === week).map((p) => p.profileId))
     const decision = data.decisions.find((d) => d.weekStart === week)
     // The last counted screening so far (chosen is newest first, in replay order).
+    // shortcut: client clock; around midnight it may differ from the server's today, derive it from the server if that ever matters.
     const today = lisbonDate()
     const last = data.chosen.find((f) => f.screenedOn >= data.epoch! && f.screenedOn <= today)
     const next = nextUp(
@@ -139,7 +140,7 @@ export function NextUp({ rotation }: { rotation: Rotation }) {
 }
 
 function basisText(basis: NextUpBasis, title: string) {
-  if (basis.kind === 'unmarked') return `No attendance marked for ${title}.`
+  if (basis.kind === 'unmarked') return `No one in the rotation was marked present at ${title}.`
   if (basis.kind === 'passed') return `Everyone present at ${title} passed.`
   return `From the ${basis.count} present at ${title}.`
 }

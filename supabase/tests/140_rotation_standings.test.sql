@@ -7,7 +7,7 @@
 -- Worked example cast: Ana = Orla (admin), Bea = Kwame (member),
 -- Gui = Tamsin (moderator), Rocha = Viggo (placeholder member).
 begin;
-select plan(50);
+select plan(53);
 
 select ok((select c.reloptions @> array['security_invoker=true'] from pg_class c where c.oid = 'public.rotation_standings'::regclass),
   'rotation_standings runs with the caller''s rights (RLS applies)');
@@ -230,6 +230,25 @@ insert into public.films (title, release_year, screened_on, kind, assigned_id, t
 insert into public.attendance (film_id, profile_id)
 select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 6' and c.role in ('ana', 'bea');
 select is((select owed from owed), '', 'owed again, then there and choosing a normal screening: cleared');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id, day_order) values
+  ('Lapse 7', 2017, '2026-05-23', 'democratico', tests.profile_id('admin'), tests.profile_id('member'), 1),
+  ('Lapse 8', 2018, '2026-05-23', 'normal', tests.profile_id('moderator'), null, 2);
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 8' and c.role = 'gui';
+select is((select owed from owed), 'Kwame', 'no lapse on the day the turn became owed');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Lapse 9', 2019, '2026-05-30', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, tests.profile_id('viewer') from public.films f where f.title = 'Lapse 9';
+select is((select owed from owed), 'Kwame', 'no lapse when nobody in the rotation is marked present (only a viewer)');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Lapse 10', 2020, '2026-06-06', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 10' and c.role = 'gui';
+select is((select owed from owed), '', 'a known absence on a later day: lapses');
 
 -- ---------------------------------------------------------------- epoch
 update public.app_settings set value = to_jsonb(((now() at time zone 'Europe/Lisbon')::date + 1)::text) where key = 'rotation_epoch';

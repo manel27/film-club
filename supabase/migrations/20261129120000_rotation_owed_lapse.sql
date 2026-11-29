@@ -3,7 +3,12 @@
 -- (owed before it) who is not present at it loses the owed turn (points
 -- kept); if that screening is a Democrático with them as turn-holder again,
 -- they are not owed again. Others further back are unaffected. Replaces the
--- old rule "missing another Democrático keeps them owed".
+-- old rule "missing another Democrático keeps them owed". Only when the
+-- absence is known (someone in the rotation is marked present: not yet on
+-- the screening day before attendance is entered) and the screening is
+-- dated after the day the turn became owed (no same-day lapse).
+-- Passes and adjustments dated on a screening's date apply before it (the
+-- event order below), so a staff clear entered that evening counts first.
 -- Otherwise the same as 20261121200000_rotation_standings.sql. Mirrors
 -- computeStandings in src/rotation/rotation.ts; checked by
 -- supabase/functions/tests/rotation-standings.test.ts. Same signature, so the
@@ -33,6 +38,7 @@ declare
   v_since jsonb := '{}'::jsonb;
   v_id uuid;
   v_lapsed uuid;
+  v_members uuid[]; -- the rotation: not viewers, not system profiles
   ev record;
 begin
   select (s.value #>> '{}')::date into v_epoch
@@ -41,6 +47,7 @@ begin
     return;
   end if;
   v_week := app.rotation_coming_week();
+  v_members := array(select p.id from public.profiles p where p.role <> 'viewer' and not p.is_system);
 
   for ev in
     select e.* from (
@@ -79,7 +86,10 @@ begin
     else
       -- F8: first in line and absent again: the owed turn lapses (points kept).
       v_lapsed := null;
-      if cardinality(v_owed) > 0 and not (v_owed[1] = any (ev.present)) then
+      -- Only a known absence (someone in the rotation marked present), on a later day.
+      if cardinality(v_owed) > 0 and not (v_owed[1] = any (ev.present))
+        and ev.present && v_members
+        and (v_since ->> v_owed[1]::text)::date < ev.d then
         v_lapsed := v_owed[1];
         v_owed := v_owed[2:];
       end if;

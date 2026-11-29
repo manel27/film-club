@@ -234,6 +234,22 @@ Deno.test('rotation_standings (SQL) equals computeStandings (TS) on the same dat
     assertEquals(owedIds(viggoLapsed), [])
     const pts = (r: typeof lapsed) => r?.standings.find((s) => s.profileId === VIGGO)?.points
     assertEquals(pts(viggoLapsed), pts(owedViggo))
+
+    // No same-day lapse: owed at film 1, absent at film 2 on the same date.
+    await film({
+      date: '2026-04-11',
+      kind: 'democratico',
+      assigned: ORLA,
+      holder: VIGGO,
+      present: [ORLA],
+    })
+    await film({ date: '2026-04-11', order: 2, assigned: ORLA, present: [ORLA] })
+    assertEquals(owedIds(await assertSame('no lapse on the day the turn became owed')), [VIGGO])
+    // No attendance marked: the absence isn't known, no lapse.
+    await film({ date: '2026-04-18', assigned: ORLA })
+    assertEquals(owedIds(await assertSame('no lapse without attendance')), [VIGGO])
+    await film({ date: '2026-04-25', assigned: TAMSIN, present: [TAMSIN] })
+    assertEquals(owedIds(await assertSame('a later known absence: lapses')), [])
     await pass('2027-01-04', YUSUF) // far ahead: not counted yet
     await assertSame('a future pass')
 

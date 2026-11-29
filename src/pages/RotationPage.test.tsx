@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthProvider'
 import RequireAuth from '../auth/RequireAuth'
 import NextUpCard from '../components/NextUp'
@@ -120,12 +120,21 @@ describe('next up', () => {
     ])
   })
 
-  it('says an owed pick needs nobody present (no "from" note)', async () => {
+  it("an owed pick shows no 'from' note", async () => {
     renderPage()
-    expect(await card()).not.toHaveTextContent(/present at|attendance/)
+    expect(await card()).not.toHaveTextContent(/present at/)
   })
 
   describe('a points pick, from those present at the last screening (F7)', () => {
+    // Today is 2026-11-20 in Lisbon (only Date is faked, so waits still run).
+    const TODAY = '2026-11-20'
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date(`${TODAY}T12:00:00Z`))
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
     const noOwed = [
       { profileId: ME, points: 2, owedRank: null, owedSince: null },
       { profileId: 'p-ada', points: 5, owedRank: null, owedSince: null },
@@ -158,14 +167,45 @@ describe('next up', () => {
       expect(c).toHaveTextContent('From the 2 present at Last Night.')
     })
 
-    it('falls back to everyone when nobody was marked present', async () => {
+    it("a screening dated today is the last one; tomorrow's isn't yet", async () => {
       fetchRotation.mockResolvedValue(
-        data({ standings: noOwed, chosen: [film('2026-11-07', 'Last Night', [])] }),
+        data({
+          standings: noOwed,
+          chosen: [
+            film('2026-11-21', 'Tomorrow', ['p-ada']),
+            film(TODAY, 'Tonight', ['p-bo']),
+            film('2026-11-07', 'Last Night', [ME]),
+          ],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Bo')
+      expect(c).toHaveTextContent('From the 1 present at Tonight.')
+    })
+
+    it('counts only those in the pool: a present passer is skipped and not counted', async () => {
+      fetchRotation.mockResolvedValue(
+        data({
+          standings: noOwed,
+          chosen: [film('2026-11-07', 'Last Night', [ME, 'p-bo'])],
+          passes: [{ weekStart: WEEK, profileId: ME, createdBy: ME }],
+        }),
+      )
+      renderPage()
+      const c = await card()
+      expect(c).toHaveTextContent('Week of 2026/11/16: Bo')
+      expect(c).toHaveTextContent('From the 1 present at Last Night.')
+    })
+
+    it('falls back to everyone when nobody in the rotation was marked present', async () => {
+      fetchRotation.mockResolvedValue(
+        data({ standings: noOwed, chosen: [film('2026-11-07', 'Last Night', ['p-vee'])] }),
       )
       renderPage()
       const c = await card()
       expect(c).toHaveTextContent('Week of 2026/11/16: Ada')
-      expect(c).toHaveTextContent('No attendance marked for Last Night.')
+      expect(c).toHaveTextContent('No one in the rotation was marked present at Last Night.')
     })
 
     it('falls back to everyone when everyone present passes', async () => {
@@ -189,7 +229,7 @@ describe('next up', () => {
       renderPage()
       const c = await card()
       expect(c).toHaveTextContent('Week of 2026/11/16: Ada')
-      expect(c).not.toHaveTextContent(/present at|attendance/)
+      expect(c).not.toHaveTextContent(/present at/)
     })
   })
 

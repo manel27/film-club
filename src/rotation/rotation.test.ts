@@ -382,6 +382,45 @@ describe('owed turns lapse on a second miss (F8)', () => {
     expect(r.standings.find((s) => s.profileId === 'rocha')?.owedSince).toBe(SAT[2])
   })
 
+  it('no attendance marked (or only people outside the rotation): no lapse', () => {
+    const unmarked = film({ screenedOn: SAT[2], assignedId: 'gui' })
+    expect(run(SAT[2], { films: [...BEA_OWED, unmarked] }).owed).toEqual(['bea'])
+    const outsiders = film({ screenedOn: SAT[2], assignedId: 'gui', presentIds: ['viewer'] })
+    expect(run(SAT[2], { films: [...BEA_OWED, outsiders] }).owed).toEqual(['bea'])
+  })
+
+  it('no lapse on the day the turn became owed, only at a later date', () => {
+    const sameDay = film({
+      screenedOn: SAT[1],
+      dayOrder: 2,
+      assignedId: 'gui',
+      presentIds: ['gui'],
+    })
+    const r = run(SAT[1], { films: [...BEA_OWED, sameDay] })
+    expect(r.owed).toEqual(['bea'])
+    const later = film({ screenedOn: SAT[2], assignedId: 'gui', presentIds: ['gui'] })
+    expect(run(SAT[2], { films: [...BEA_OWED, sameDay, later] }).owed).toEqual([])
+  })
+
+  it('a staff clear dated on a screening day applies before that screening', () => {
+    // Cleared that evening, yet before W3: without it Bea (present) would still be first.
+    const clear = adj({
+      profileId: 'bea',
+      clearOwedTurn: true,
+      effectiveAt: '2026-03-21T21:00:00Z',
+    })
+    const w3 = film({
+      screenedOn: SAT[2],
+      kind: 'democratico',
+      assignedId: 'ana',
+      turnHolderId: 'gui',
+      presentIds: ['ana', 'bea'],
+    })
+    expect(run(SAT[2], { films: [...BEA_OWED, w3] }).owed).toEqual(['bea', 'gui'])
+    const r = run(SAT[2], { films: [...BEA_OWED, w3], adjustments: [...START, clear] })
+    expect(r.owed).toEqual(['gui'])
+  })
+
   it('a pass still clears an owed turn', () => {
     const r = run(SAT[1], { films: BEA_OWED, passes: [pass(WEEK[2], 'bea')] })
     expect(r.owed).toEqual([])
@@ -415,17 +454,15 @@ describe('who is next among those present last time (F7)', () => {
     })
   })
 
-  it('a present passer is skipped; the count is still of those present', () => {
+  it('a present passer is skipped and not counted', () => {
     const r = nextUp(rows({ ana: 9, bea: 3, gui: 2 }), new Set(['bea']), null, ['bea', 'gui'])
-    expect(r).toEqual({ kind: 'points', ids: ['gui'], basis: { kind: 'present', count: 2 } })
+    expect(r).toEqual({ kind: 'points', ids: ['gui'], basis: { kind: 'present', count: 1 } })
   })
 
-  it('nobody marked present: everyone, with a note', () => {
-    expect(nextUp(rows({ ana: 9, bea: 3 }), none, null, [])).toEqual({
-      kind: 'points',
-      ids: ['ana'],
-      basis: { kind: 'unmarked' },
-    })
+  it('nobody in the rotation marked present: everyone, with a note', () => {
+    const unmarked = { kind: 'points', ids: ['ana'], basis: { kind: 'unmarked' } }
+    expect(nextUp(rows({ ana: 9, bea: 3 }), none, null, [])).toEqual(unmarked)
+    expect(nextUp(rows({ ana: 9, bea: 3 }), none, null, ['viewer'])).toEqual(unmarked)
   })
 
   it('everyone present passes: everyone else, with a note', () => {
@@ -436,7 +473,7 @@ describe('who is next among those present last time (F7)', () => {
     expect(r).toEqual({ kind: 'points', ids: ['ana'], basis: { kind: 'passed' } })
   })
 
-  it('an owed turn and a staff decision still win over presence (R2)', () => {
+  it('an owed turn and a staff decision still win over presence', () => {
     expect(nextUp(rows({ ana: 9, bea: 3 }, ['ana']), none, null, ['bea'])).toEqual({
       kind: 'owed',
       ids: ['ana'],

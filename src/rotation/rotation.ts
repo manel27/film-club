@@ -97,7 +97,8 @@ type Event =
 /**
  * Replays everything since the epoch (plan 6.2). Events run in date order; on
  * the same date passes (placed on their Monday) come first, then adjustments
- * (by id), then films (by day_order). Counted: normal and Democrático films
+ * (by id), then films (by day_order), so a pass or a staff clear dated on a
+ * screening's date applies before that screening. Counted: normal and Democrático films
  * from the epoch to today, adjustments from the epoch to today, passes from
  * the epoch up to the coming week. Null when there is no epoch or it is still
  * in the future.
@@ -136,6 +137,7 @@ export function computeStandings(input: RotationInput): Standings | null {
     return 0
   })
 
+  const members = new Set(input.people)
   const points = new Map<string, number>()
   const owed: { id: string; since: string }[] = [] // oldest first
   const unOwe = (id: string) => {
@@ -155,8 +157,14 @@ export function computeStandings(input: RotationInput): Standings | null {
     } else {
       const { film } = e
       // F8: first in line and absent again: the owed turn lapses (points kept).
+      // Only a known absence (someone in the rotation marked present), on a later day.
       const lapsed =
-        owed.length > 0 && !film.presentIds.includes(owed[0].id) ? owed.shift()!.id : null
+        owed.length > 0 &&
+        !film.presentIds.includes(owed[0].id) &&
+        film.presentIds.some((id) => members.has(id)) &&
+        owed[0].since < film.screenedOn
+          ? owed.shift()!.id
+          : null
       for (const id of film.presentIds) points.set(id, (points.get(id) ?? 0) + 1)
       if (film.kind === 'normal') {
         points.set(film.assignedId, 0) // after the +1, even if absent
@@ -197,8 +205,8 @@ export function orderStandings<T extends Standing>(rows: T[], name: (id: string)
 
 /**
  * Where a points pick comes from (F7): the rotation members present at the
- * last counted screening, or everyone when nobody there was marked present
- * ('unmarked') or all of them pass ('passed').
+ * last counted screening and not passing (count), or everyone when nobody in
+ * the rotation was marked present there ('unmarked') or all of them pass ('passed').
  */
 export type NextUpBasis =
   { kind: 'present'; count: number } | { kind: 'unmarked' } | { kind: 'passed' }
@@ -235,7 +243,7 @@ export function nextUp(
   if (there) {
     if (there.length === 0) basis = { kind: 'unmarked' }
     else if (eligible!.length === 0) basis = { kind: 'passed' }
-    else [pool, basis] = [eligible!, { kind: 'present', count: there.length }]
+    else [pool, basis] = [eligible!, { kind: 'present', count: eligible!.length }]
   }
   const top = Math.max(...pool.map((r) => r.points))
   const ids = pool.filter((r) => r.points === top).map((r) => r.profileId)
