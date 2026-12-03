@@ -24,7 +24,8 @@ const db = createClient(apiUrl, env.SECRET_KEY, {
 })
 
 const P = (n: string) => `00000000-0000-4000-8000-0000000000${n}` // seed profile ids
-const [ORLA, TAMSIN, KWAME, YUSUF, VIGGO, WREN] = ['a1', 'a2', 'a3', 'a4', 'b1', 'b2'].map(P)
+const [ORLA, TAMSIN, KWAME, YUSUF, PETRA, VIGGO, WREN] = ['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2']
+  .map(P)
 const TAG = 'TSvSQL'
 
 // Rows, or null from maybeSingle() (callers use ?. there).
@@ -130,6 +131,7 @@ const pass = (week_start: string, profile_id: string) => {
   passes.push({ week_start, profile_id })
   return ok(db.from('rotation_passes').insert({ week_start, profile_id }))
 }
+const setRole = (id: string, role: string) => ok(db.from('profiles').update({ role }).eq('id', id))
 const setEpoch = (value: string | null) =>
   value === null
     ? ok(db.from('app_settings').delete().eq('key', 'rotation_epoch'))
@@ -250,6 +252,37 @@ Deno.test('rotation_standings (SQL) equals computeStandings (TS) on the same dat
     assertEquals(owedIds(await assertSame('no lapse without attendance')), [VIGGO])
     await film({ date: '2026-04-25', assigned: TAMSIN, present: [TAMSIN] })
     assertEquals(owedIds(await assertSame('a later known absence: lapses')), [])
+
+    // F11: Petra (a viewer) misses a Democrático she held, then Tamsin and
+    // Yusuf miss theirs, same day. Only members are owed, ranks 1 and 2.
+    for (const [order, holder] of [PETRA, TAMSIN, YUSUF].entries()) {
+      await film({
+        date: '2026-05-02',
+        order: order + 1,
+        kind: 'democratico',
+        assigned: ORLA,
+        holder,
+        present: [ORLA],
+      })
+    }
+    const members = await assertSame('a viewer turn-holder is never owed')
+    assertEquals(
+      members?.standings.filter((s) => s.owedRank !== null).map((s) => s.owedRank).sort(),
+      [1, 2],
+    )
+    assertEquals(owedIds(members), [TAMSIN, YUSUF])
+    // Rejoining: today's membership counts, so her owed turn comes back first.
+    await setRole(PETRA, 'member')
+    try {
+      assertEquals(owedIds(await assertSame('a viewer rejoins')), [PETRA, TAMSIN, YUSUF])
+    } finally {
+      await setRole(PETRA, 'viewer')
+    }
+    // Tamsin (first, absent) lapses, not the viewer in front of her.
+    await film({ date: '2026-05-09', assigned: ORLA, present: [ORLA, YUSUF] })
+    assertEquals(owedIds(await assertSame('the first owed member lapses')), [YUSUF])
+    await film({ date: '2026-05-16', assigned: YUSUF, present: [YUSUF] })
+    assertEquals(owedIds(await assertSame('owed member chooses')), [])
     await pass('2027-01-04', YUSUF) // far ahead: not counted yet
     await assertSame('a future pass')
 

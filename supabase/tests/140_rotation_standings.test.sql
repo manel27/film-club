@@ -7,7 +7,7 @@
 -- Worked example cast: Ana = Orla (admin), Bea = Kwame (member),
 -- Gui = Tamsin (moderator), Rocha = Viggo (placeholder member).
 begin;
-select plan(53);
+select plan(62);
 
 select ok((select c.reloptions @> array['security_invoker=true'] from pg_class c where c.oid = 'public.rotation_standings'::regclass),
   'rotation_standings runs with the caller''s rights (RLS applies)');
@@ -249,6 +249,64 @@ insert into public.films (title, release_year, screened_on, kind, assigned_id) v
 insert into public.attendance (film_id, profile_id)
 select f.id, c.id from public.films f, cast_ids c where f.title = 'Lapse 10' and c.role = 'gui';
 select is((select owed from owed), '', 'a known absence on a later day: lapses');
+
+-- ---------------------------------------------------------------- F11: owed turns only for rotation members
+-- Petra (a viewer) misses a Democrático she held, then Bea, then Rocha, same day.
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id, day_order) values
+  ('Owed 1', 2021, '2026-06-13', 'democratico', tests.profile_id('admin'), tests.profile_id('viewer'), 1),
+  ('Owed 2', 2022, '2026-06-13', 'democratico', tests.profile_id('admin'), tests.profile_id('member'), 2),
+  ('Owed 3', 2023, '2026-06-13', 'democratico', tests.profile_id('admin'), tests.profile_id('placeholder'), 3);
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title like 'Owed _' and c.role = 'ana';
+select is((select owed from owed), 'Kwame, Viggo', 'a viewer turn-holder is never owed');
+select is((select array_agg(owed_rank order by owed_rank) from public.rotation_standings where owed_rank is not null),
+  array[1, 2], 'owed ranks have no gaps');
+
+-- Rejoining: the replay uses today's membership, so her history counts again.
+update public.profiles set role = 'member' where id = tests.profile_id('viewer');
+select is((select owed from owed), 'Petra, Kwame, Viggo', 'a viewer who rejoins gets her owed turn back, first in line');
+update public.profiles set role = 'viewer' where id = tests.profile_id('viewer');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Owed 4', 2024, '2026-06-20', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Owed 4' and c.role in ('gui', 'rocha');
+select is((select owed from owed), 'Viggo', 'Bea (first, absent) lapses; the viewer does not take the lapse for her');
+
+-- ---------------------------------------------------------------- adjustments around a lapse
+-- (Rocha's corrections above are dated today, so they would run after these.)
+delete from public.rotation_adjustments where reason in ('correction', 'too much', 'one back');
+create temporary table rocha_before as
+select points from public.rotation_standings where profile_id = tests.profile_id('placeholder');
+insert into public.rotation_adjustments (profile_id, delta, reason, effective_at) values
+  (tests.profile_id('placeholder'), 2, 'before a lapse', '2026-06-26 12:00 Europe/Lisbon');
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Owed 5', 2025, '2026-06-27', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Owed 5' and c.role = 'gui';
+select is((select owed from owed), '', 'a points correction does not stop a lapse');
+select is((select points from public.rotation_standings where profile_id = tests.profile_id('placeholder')),
+  (select points + 2 from rocha_before), 'a correction before a lapse is kept through it');
+insert into public.rotation_adjustments (profile_id, set_to, reason, effective_at) values
+  (tests.profile_id('placeholder'), 7, 'after a lapse', '2026-06-28 12:00 Europe/Lisbon');
+select is((select points from public.rotation_standings where profile_id = tests.profile_id('placeholder')), 7,
+  'a starting value after a lapse sets the points');
+
+insert into public.films (title, release_year, screened_on, kind, assigned_id, turn_holder_id, day_order) values
+  ('Owed 6', 2026, '2026-07-04', 'democratico', tests.profile_id('admin'), tests.profile_id('member'), 1),
+  ('Owed 7', 2027, '2026-07-04', 'democratico', tests.profile_id('admin'), tests.profile_id('placeholder'), 2);
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title in ('Owed 6', 'Owed 7') and c.role = 'ana';
+insert into public.rotation_adjustments (profile_id, clear_owed_turn, reason, effective_at) values
+  (tests.profile_id('member'), true, 'cleared before a lapse', '2026-07-10 12:00 Europe/Lisbon');
+insert into public.films (title, release_year, screened_on, kind, assigned_id) values
+  ('Owed 8', 2028, '2026-07-11', 'normal', tests.profile_id('moderator'));
+insert into public.attendance (film_id, profile_id)
+select f.id, c.id from public.films f, cast_ids c where f.title = 'Owed 8' and c.role in ('gui', 'rocha');
+select is((select owed from owed), 'Viggo',
+  'Bea cleared by staff before she would lapse; Rocha, now first and present, keeps his');
+select is((select owed_since from public.rotation_standings where profile_id = tests.profile_id('placeholder')),
+  '2026-07-04'::date, 'Rocha''s owed turn is still the one from 2026-07-04');
 
 -- ---------------------------------------------------------------- epoch
 update public.app_settings set value = to_jsonb(((now() at time zone 'Europe/Lisbon')::date + 1)::text) where key = 'rotation_epoch';

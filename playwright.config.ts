@@ -30,19 +30,26 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
       testIgnore: /(add|delete)-film|rotation|profiles|invites|stats|admin-people/,
     },
-    // Add and delete films (stats adds a past screening), write rotation data, rename and add people, which other tests count or show: run after them.
+    // Add and delete films (stats adds a past screening), rename and add people, which other tests count or show: run after them.
     {
       name: 'chromium-writes',
       use: { ...devices['Desktop Chrome'] },
-      testMatch: /(add|delete)-film|rotation|profiles|invites|stats/,
+      testMatch: /(add|delete)-film|profiles|invites|stats/,
       dependencies: ['chromium'],
+    },
+    // Writes rotation data and adds a past screening, which the stats and profile tests would count: after them.
+    {
+      name: 'chromium-rotation',
+      use: { ...devices['Desktop Chrome'] },
+      testMatch: /rotation/,
+      dependencies: ['chromium-writes'],
     },
     // Edits people and checks the export's counts against the database: last, on its own.
     {
       name: 'chromium-admin',
       use: { ...devices['Desktop Chrome'] },
       testMatch: /admin-people/,
-      dependencies: ['chromium-writes'],
+      dependencies: ['chromium-rotation'],
     },
   ],
   webServer: {

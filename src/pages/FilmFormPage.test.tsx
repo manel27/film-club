@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AuthProvider } from '../auth/AuthProvider'
@@ -163,6 +163,45 @@ describe('add / edit film page', () => {
     expect(api.saveFilm).not.toHaveBeenCalled()
     expect(screen.getByLabelText('Chosen by')).toHaveValue('profile-1')
     expect(screen.getByLabelText(/Whose turn/)).toHaveValue('profile-1')
+  })
+
+  it('offers only rotation members as whose turn it was, but keeps a viewer already saved (F11)', async () => {
+    const petra: Person = {
+      id: 'p-petra',
+      name: 'Petra',
+      colour: null,
+      isSystem: false,
+      role: 'viewer',
+    }
+    const withViewer = [...PEOPLE, petra]
+    api.fetchPeopleList.mockResolvedValue(withViewer)
+    const options = () =>
+      [...(screen.getByLabelText(/Whose turn/) as HTMLSelectElement).options].map((o) => o.text)
+
+    renderPage('moderator')
+    fireEvent.change(await screen.findByLabelText('Kind'), { target: { value: 'democratico' } })
+    expect(options()).toEqual(['Choose…', 'Ada', 'Manel'])
+    cleanup()
+
+    api.fetchFilm.mockResolvedValue({
+      film: {
+        id: 5,
+        tmdb_id: 11,
+        title: 'Glass River',
+        original_title: null,
+        release_year: 2001,
+        screened_on: '2026-01-10',
+        kind: 'democratico',
+        assigned_id: 'p-ada',
+        turn_holder_id: 'p-petra',
+        democratico_reason: null,
+      } as FilmRecord,
+      avgScore: null,
+      people: withViewer,
+    } satisfies FilmDetailData)
+    renderPage('moderator', '/films/5/edit')
+    expect(await screen.findByLabelText(/Whose turn/)).toHaveValue('p-petra')
+    expect(options()).toEqual(['Not recorded', 'Ada', 'Manel', 'Petra'])
   })
 
   it('never defaults to the logged-in person when they are a system profile', async () => {
