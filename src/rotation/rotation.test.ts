@@ -428,6 +428,89 @@ describe('owed turns lapse on a second miss (F8)', () => {
   })
 })
 
+describe('owed turns only for rotation members (F11)', () => {
+  const demo = (holder: string, order: number) =>
+    film({
+      screenedOn: SAT[0],
+      dayOrder: order,
+      kind: 'democratico',
+      assignedId: 'gui',
+      turnHolderId: holder,
+      presentIds: ['ana'],
+    })
+  // Same day, so nobody lapses between them: viewer, then Bea, then Rocha.
+  const OWED = [demo('viewer', 1), demo('bea', 2), demo('rocha', 3)]
+  const ranks = (r: ReturnType<typeof run>) =>
+    r.standings.filter((s) => s.owedRank != null).map((s) => [s.profileId, s.owedRank])
+
+  it('a viewer (or system profile) turn-holder is never owed; owed ranks have no gaps', () => {
+    const r = run(SAT[0], { films: [...OWED, demo('cinema', 4)] })
+    expect(ranks(r)).toEqual([
+      ['bea', 1],
+      ['rocha', 2],
+    ])
+  })
+
+  it('a viewer owed before a member: the member’s turn lapses at their next absence', () => {
+    const w2 = film({ screenedOn: SAT[1], assignedId: 'gui', presentIds: ['gui', 'rocha'] })
+    expect(run(SAT[1], { films: [...OWED, w2] }).owed).toEqual(['rocha'])
+  })
+
+  it('rejoining the rotation brings the owed turn back, as if they had stayed', () => {
+    const r = run(SAT[0], { films: OWED, people: [...PEOPLE, 'viewer'] })
+    expect(ranks(r)).toEqual([
+      ['bea', 2],
+      ['rocha', 3],
+      ['viewer', 1],
+    ])
+  })
+})
+
+describe('adjustments around a lapse', () => {
+  const BEA_OWED = [W1, W2] // Bea owed since SAT[1], 3 points
+  const absent = film({ screenedOn: SAT[2], assignedId: 'gui', presentIds: ['gui'] })
+  const at = (day: string, a: Partial<RotationAdjustment>) =>
+    adj({ profileId: 'bea', effectiveAt: `${day}T12:00:00Z`, ...a })
+
+  it('a correction before the lapse is kept, and a starting value after it applies', () => {
+    const before = at('2026-03-20', { delta: 2 })
+    const r = run(SAT[2], { films: [...BEA_OWED, absent], adjustments: [...START, before] })
+    expect(r.owed).toEqual([])
+    expect(r.points.bea).toBe(5)
+    const after = at('2026-03-22', { setTo: 1 })
+    const r2 = run('2026-03-22', {
+      films: [...BEA_OWED, absent],
+      adjustments: [...START, before, after],
+    })
+    expect(r2.owed).toEqual([])
+    expect(r2.points.bea).toBe(1)
+  })
+
+  it('a staff clear before a would-be lapse: no lapse for them, the next owed keeps theirs if present', () => {
+    const rochaOwed = film({
+      screenedOn: SAT[2],
+      kind: 'democratico',
+      assignedId: 'gui',
+      turnHolderId: 'rocha',
+      presentIds: ['bea'],
+    })
+    const clear = at('2026-03-27', { clearOwedTurn: true })
+    const w4 = film({ screenedOn: SAT[3], assignedId: 'gui', presentIds: ['gui', 'rocha'] })
+    const r = run(SAT[3], {
+      films: [...BEA_OWED, rochaOwed, w4],
+      adjustments: [...START, clear],
+    })
+    expect(r.owed).toEqual(['rocha'])
+    expect(r.standings.find((s) => s.profileId === 'rocha')?.owedSince).toBe(SAT[2])
+    expect(r.points.bea).toBe(4) // 3 + 1 at rochaOwed; the clear leaves points alone
+    // Rocha is first after the clear, so if he is absent too, his lapses (F8).
+    const w4Absent = { ...w4, presentIds: ['gui'] }
+    const films = [...BEA_OWED, rochaOwed, w4Absent]
+    expect(run(SAT[3], { films, adjustments: [...START, clear] }).owed).toEqual([])
+    expect(run(SAT[3], { films }).owed).toEqual(['rocha']) // without the clear Bea lapses instead
+  })
+})
+
 describe('who is next among those present last time (F7)', () => {
   const rows = (points: Record<string, number>, owed: string[] = []) =>
     Object.entries(points).map(([profileId, p]) => ({

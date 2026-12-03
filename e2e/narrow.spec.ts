@@ -35,6 +35,12 @@ test('the main pages fit a 360px screen in every theme', async ({ page }) => {
     }
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await page.waitForLoadState('networkidle')
+    // Measured open: the rotation page's "How the rotation works".
+    await page.evaluate(() =>
+      document
+        .querySelectorAll<HTMLDetailsElement>('details.rotation-help')
+        .forEach((d) => (d.open = true)),
+    )
     for (const theme of THEMES) {
       // Set on the page only: the picker would save the admin's choice to the database.
       await page.evaluate((t) => (document.documentElement.dataset.theme = t), theme)

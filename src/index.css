@@ -1100,6 +1100,19 @@ a.button {
   text-align: left;
 }
 
+.rotation-help {
+  margin-bottom: 1rem;
+}
+
+.rotation-help summary {
+  cursor: pointer;
+}
+
+.rotation-help ul {
+  margin: 0.5rem 0 0;
+  padding-left: 1.25rem;
+}
+
 .table-scroll {
   overflow-x: auto;
   /* Keeps screen-reader text in cells inside the scroll box, not widening the page. */

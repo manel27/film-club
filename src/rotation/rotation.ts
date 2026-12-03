@@ -171,6 +171,7 @@ export function computeStandings(input: RotationInput): Standings | null {
         unOwe(film.assignedId) // they took their turn
       } else if (
         film.turnHolderId &&
+        members.has(film.turnHolderId) && // F11: only rotation members are owed
         film.turnHolderId !== lapsed && // just lapsed: not owed again
         !owed.some((o) => o.id === film.turnHolderId)
       ) {

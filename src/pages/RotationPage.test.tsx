@@ -319,6 +319,19 @@ describe('next up', () => {
 })
 
 describe('rotation page', () => {
+  it('explains the rules in a collapsed section above Next up', async () => {
+    renderPage()
+    await card()
+    const summary = screen.getByText('How the rotation works')
+    const help = summary.closest('details')!
+    expect(help).not.toHaveAttribute('open')
+    expect(help).toHaveTextContent(/lose the owed turn but keep your points/)
+    expect(
+      help.compareDocumentPosition(screen.getByRole('heading', { name: 'Next up' })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+  })
+
   it('lists past choosers, passes and the adjustment log with who entered each', async () => {
     renderPage()
     await card()

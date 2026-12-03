@@ -74,6 +74,7 @@ export default function RotationPage() {
   return (
     <main className="page rotation-page">
       <h1>Rotation</h1>
+      <HowItWorks />
       <NextUp rotation={rotation} />
       {profile?.role === 'admin' && <EpochForm rotation={rotation} epoch={data.epoch} />}
       {data.epoch && (
@@ -85,6 +86,45 @@ export default function RotationPage() {
         </>
       )}
     </main>
+  )
+}
+
+/** The rules in plain words: each sentence matches computeStandings / nextUp (rotation.ts). */
+function HowItWorks() {
+  return (
+    <details className="rotation-help">
+      <summary>How the rotation works</summary>
+      <ul>
+        <li>Everyone except viewers is in the rotation.</li>
+        <li>
+          You get 1 point for each Normal or Democrático screening you are marked present at. Cinema
+          and Maratona screenings change no points and no owed turns.
+        </li>
+        <li>Whoever chose a Normal screening goes back to 0 points, even if they missed it.</li>
+        <li>
+          At a Democrático nobody goes back to 0. The person whose turn it was gets an owed turn.
+        </li>
+        <li>
+          Owed turns go before points, oldest first. An owed turn ends when you choose a Normal
+          screening or say you can’t make it that week.
+        </li>
+        <li>
+          If you are first in line for an owed turn and miss a later Normal or Democrático
+          screening, you lose the owed turn but keep your points. This only counts once someone in
+          the rotation is marked present there.
+        </li>
+        <li>
+          With no owed turn, the next chooser is whoever has the most points among those present at
+          the last Normal or Democrático screening, skipping anyone who can’t make it. If nobody in
+          the rotation was marked present there, or all of them can’t make it, it is the most points
+          among everyone who can make it. A tie is talked out.
+        </li>
+        <li>
+          A staff decision for the week always wins. Staff can also correct points or clear an owed
+          turn.
+        </li>
+      </ul>
+    </details>
   )
 }
 

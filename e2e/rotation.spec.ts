@@ -1,11 +1,14 @@
 import { expect, test, type Page } from '@playwright/test'
 import { adminClient, SEED_MEMBER, SEED_MODERATOR, SEED_VIEWER, userClient } from './fixtures'
 
-// Records passes and adjustments in the shared local database, so this file
-// runs in the writes project (playwright.config.ts). Uses the seed rotation:
+// Records passes, adjustments and a past screening in the shared local
+// database, so this file runs in its own project after the writes project
+// (playwright.config.ts). Uses the seed rotation:
 // epoch 2026-01-05, Kwame owes a turn since the Democrático of 2026-02-07.
 const SCREENSHOTS = 'test-results/screenshots'
 const KWAME = '00000000-0000-4000-8000-0000000000a3'
+const VIGGO = '00000000-0000-4000-8000-0000000000b1'
+const WREN = '00000000-0000-4000-8000-0000000000b2'
 const REASON = 'E2E starting value'
 
 test.describe.configure({ mode: 'serial' })
@@ -121,4 +124,45 @@ test('a viewer sees the rotation but can change nothing', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Past choosers' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Staff' })).toHaveCount(0)
   await expect(page.getByRole('button')).toHaveText(['Log out'])
+})
+
+// F8: a later Normal screening where someone in the rotation is marked
+// present and Kwame isn't: his owed turn lapses. This file runs in its own
+// project after the other writes (playwright.config.ts), so the film it adds
+// for a few seconds is never counted by the stats or profile specs.
+test("the seed's owed turn lapses when Kwame misses a later screening (F8)", async ({ page }) => {
+  const TITLE = 'E2E Lapse Night'
+  const db = adminClient()
+  const { data: film, error } = await db
+    .from('films')
+    .insert({
+      title: TITLE,
+      release_year: 1990,
+      screened_on: '2026-03-07', // after the 2026-02-07 Democrático, before any real "this week"
+      kind: 'normal',
+      assigned_id: VIGGO,
+    })
+    .select('id')
+    .single()
+  if (error) throw error
+  try {
+    const attended = await db.from('attendance').insert({ film_id: film.id, profile_id: WREN })
+    if (attended.error) throw attended.error
+
+    await logIn(page, SEED_MEMBER)
+    await page.goto('./#/rotation')
+    const card = page.getByRole('region', { name: 'Next up' })
+    await expect(card).toContainText(`From the 1 present at ${TITLE}.`)
+    await expect(card.locator('.next-chooser')).toHaveText(/Wren/)
+    await expect(card).not.toContainText('owed turn')
+    await expect(
+      card
+        .getByRole('list', { name: 'Standings' })
+        .getByRole('listitem')
+        .filter({ hasText: 'Kwame' }),
+    ).not.toContainText('owed')
+  } finally {
+    const { error: removeError } = await db.from('films').delete().eq('id', film.id)
+    expect(removeError).toBeNull()
+  }
 })
