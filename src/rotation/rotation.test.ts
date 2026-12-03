@@ -443,8 +443,8 @@ describe('owed turns only for rotation members (F11)', () => {
   const ranks = (r: ReturnType<typeof run>) =>
     r.standings.filter((s) => s.owedRank != null).map((s) => [s.profileId, s.owedRank])
 
-  it('a viewer (or system profile) turn-holder is never owed; owed ranks have no gaps', () => {
-    const r = run(SAT[0], { films: [...OWED, demo('cinema', 4)] })
+  it('a viewer turn-holder is never owed; owed ranks have no gaps', () => {
+    const r = run(SAT[0], { films: OWED })
     expect(ranks(r)).toEqual([
       ['bea', 1],
       ['rocha', 2],

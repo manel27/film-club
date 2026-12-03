@@ -160,7 +160,7 @@ test("the seed's owed turn lapses when Kwame misses a later screening (F8)", asy
         .getByRole('list', { name: 'Standings' })
         .getByRole('listitem')
         .filter({ hasText: 'Kwame' }),
-    ).not.toContainText('owed')
+    ).toHaveText('Kwame1 point') // lapsed, points kept
   } finally {
     const { error: removeError } = await db.from('films').delete().eq('id', film.id)
     expect(removeError).toBeNull()

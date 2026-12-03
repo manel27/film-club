@@ -359,11 +359,14 @@ function Fields({
             onChange={(e) => set({ turnHolderId: e.target.value })}
           >
             <option value="">{filmId === undefined ? 'Choose…' : 'Not recorded'}</option>
-            {choosers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {/* F11: only rotation members can be owed; an old saved viewer still shows. */}
+            {choosers
+              .filter((p) => p.role !== 'viewer' || p.id === s.turnHolderId)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
           </select>
         </label>
       )}

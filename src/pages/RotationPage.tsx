@@ -95,18 +95,24 @@ function HowItWorks() {
     <details className="rotation-help">
       <summary>How the rotation works</summary>
       <ul>
-        <li>Everyone except viewers is in the rotation.</li>
+        <li>
+          Everyone except viewers is in the rotation. If you leave and come back, your past
+          screenings count again.
+        </li>
         <li>
           You get 1 point for each Normal or Democrático screening you are marked present at. Cinema
           and Maratona screenings change no points and no owed turns.
         </li>
         <li>Whoever chose a Normal screening goes back to 0 points, even if they missed it.</li>
         <li>
-          At a Democrático nobody goes back to 0. The person whose turn it was gets an owed turn.
+          At a Democrático nobody goes back to 0. The person whose turn it was gets an owed turn, if
+          they are in the rotation and don’t already have one (then they keep their older one). If
+          they just lost an owed turn at that same screening, they don’t get a new one.
         </li>
         <li>
           Owed turns go before points, oldest first. An owed turn ends when you choose a Normal
-          screening or say you can’t make it that week.
+          screening. Pressing &ldquo;I can't make it&rdquo; for the coming week clears it too;
+          taking that back brings it back.
         </li>
         <li>
           If you are first in line for an owed turn and miss a later Normal or Democrático
