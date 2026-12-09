@@ -24,14 +24,18 @@ export function useOwnSearch(shown: string, onSync?: (search: string) => void) {
   // An event, so a new callback each render doesn't rerun the effect (it sets state: a loop).
   const synced = useEffectEvent((search: string) => onSync?.(search))
   useLayoutEffect(() => {
-    const outside = key !== seen.current && (type === 'POP' || own === undefined)
+    // A tag counts only on the commit that brings it: an entry keeps an older mount's tag (refresh).
+    const moved = key !== seen.current
     seen.current = key
-    if (outside || own === sent.current) pending.current = false
+    if (moved && (type === 'POP' || own === undefined || own === sent.current)) {
+      pending.current = false
+    }
     // Also when only `shown` changes (data loaded) with no write pending.
     if (pending.current) return
     latest.current = shown
     synced(shown)
   }, [key, type, own, shown])
+  // shortcut: a write between a Back and its commit builds on the pre-Back state; fine for one-click changes.
   const write = (search: string) => {
     latest.current = search
     pending.current = true

@@ -1,22 +1,31 @@
-import { useLayoutEffect } from 'react'
-import { act, render } from '@testing-library/react'
+import { useLayoutEffect, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { act, render, waitFor } from '@testing-library/react'
 import { createMemoryRouter, RouterProvider, useSearchParams } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { useOwnSearch } from './useOwnSearch'
 
-const probe = {} as { hook: ReturnType<typeof useOwnSearch> }
+const probe = {} as {
+  hook: ReturnType<typeof useOwnSearch>
+  setExtra: (extra: string) => void
+}
 const onSync = vi.fn()
 
 function Probe() {
   const [params] = useSearchParams()
-  const hook = useOwnSearch(params.toString(), onSync)
+  // Stands in for the page's data: changes what is shown without a navigation.
+  const [extra, setExtra] = useState('')
+  const hook = useOwnSearch(params.toString() + extra, onSync)
   useLayoutEffect(() => {
     probe.hook = hook
   })
+  useLayoutEffect(() => {
+    probe.setExtra = setExtra
+  }, [])
   return null
 }
 
-function setup(path = '/?a=0') {
+function setup(path: string | { pathname: string; search: string; state: unknown } = '/?a=0') {
   onSync.mockClear()
   const router = createMemoryRouter([{ path: '/', element: <Probe /> }], { initialEntries: [path] })
   render(<RouterProvider router={router} />)
@@ -70,5 +79,19 @@ describe('useOwnSearch', () => {
     expect(probe.hook.latest.current).toBe('a=0')
     await act(() => router.navigate(1))
     expect(probe.hook.latest.current).toBe('a=4')
+  })
+
+  it('ignores an own tag left on the entry by an earlier mount (a refresh)', async () => {
+    const router = setup({ pathname: '/', search: '?a=0', state: { own: 1 } })
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    env.IS_REACT_ACT_ENVIRONMENT = false // so the write's transition waits
+    try {
+      probe.hook.write('a=1') // this mount's first write: tag 1 too
+      flushSync(() => probe.setExtra('&b=1')) // data arrives before the write commits
+      expect(probe.hook.latest.current).toBe('a=1')
+      await waitFor(() => expect(router.state.location.search).toBe('?a=1'))
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = true
+    }
   })
 })
