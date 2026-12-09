@@ -42,10 +42,9 @@ export function profileStats(
   const egg = new Set(films.filter((f) => f.isEasterEgg).map((f) => f.id))
   // Every film assigned to them, future and Maratona included (decision P4).
   const chosen = films.filter((f) => !egg.has(f.id) && f.assignedId === personId)
-  const given = films.flatMap((f) =>
-    !egg.has(f.id) && f.screenedOn <= today && scores.has(f.id) ? [scores.get(f.id)!] : [],
-  )
   const tabs = profileTabs(personId, films, scores, today)
+  // Every scored film the tabs show is in watched (present or scored).
+  const given = tabs.watched.flatMap((f) => (scores.has(f.id) ? [scores.get(f.id)!] : []))
   return {
     present: tabs.present.length,
     watched: tabs.watched.length,

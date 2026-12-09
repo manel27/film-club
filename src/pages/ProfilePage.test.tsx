@@ -31,6 +31,7 @@ const SCORES: Record<string, [number, number][]> = {
     [1, 9],
     [2, 7],
     [3, 11],
+    [5, 1], // Tomorrow isn't screened yet: would make the mean 5.67, so it counts nowhere
   ],
   // Ada was at Glass River and Night Bus, and scored Old Reel without attending.
   [ADA]: [[4, 6]],
@@ -128,7 +129,7 @@ describe('profile page', () => {
     expect(stat('Films watched')).toBe('2') // Night Bus: scored, not present
     expect(stat('Films chosen')).toBe('2') // the future film counts
     expect(stat('Average of the films they chose')).toBe('6.00')
-    expect(stat('Scores given')).toBe('2')
+    expect(stat('Scores given')).toBe('2') // not the egg's 11 or Tomorrow's 1
     expect(stat('Average score given')).toBe('8.00')
     expect(stat('Comments')).toBe('1')
     expect(screen.getByText('Attendance before 2023 may be incomplete.')).toBeInTheDocument()
