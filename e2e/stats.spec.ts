@@ -173,8 +173,8 @@ test('a member sees the club stats, filters them by year and opens a film', asyn
   await expect(fact(page, 'Club average')).toContainText('4.00 👎')
   await expect(fact(page, 'Average attendance')).toHaveText('0.17')
   await expect(fact(page, 'Normal')).toHaveText('6')
-  await expect(fact(page, 'First screening')).toHaveText('Sat 16 Mar 2019')
-  await expect(fact(page, 'Last screening')).toHaveText('Sat 10 Aug 2019')
+  await expect(fact(page, 'First screening')).toHaveText('2019/03/16')
+  await expect(fact(page, 'Last screening')).toHaveText('2019/08/10')
   // Six months: the first 5, then Show all; focus stays on the button.
   const byMonth = `By month in ${OWN_YEAR}`
   const month = (name: string, films: string) => [name, films, '–No average', '0.00']
