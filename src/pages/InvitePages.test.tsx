@@ -17,6 +17,8 @@ vi.mock('../films/api', () => ({
 }))
 vi.mock('../stats/api', () => ({}))
 vi.mock('../rotation/api', () => ({}))
+// The films page's Next up card would call the (empty) rotation API mock and crash the page.
+vi.mock('../components/NextUp', () => ({ default: () => null }))
 vi.mock('../invites/api', () => ({
   previewInvite: vi.fn(),
   claimInvite: vi.fn(),

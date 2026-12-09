@@ -1,7 +1,6 @@
 import {
   useEffect,
   useId,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,6 +13,7 @@ import { Rating } from '../components/FilmViews'
 import Scroll from '../components/Scroll'
 import { tabKeyIndex } from '../components/tabKeys'
 import { tipsOff } from '../components/tipsOff'
+import { useOwnSearch } from '../components/useOwnSearch'
 import { fetchPeopleList } from '../films/api'
 import { screeningDay, type Person } from '../films/films'
 import { lisbonDate } from '../rotation/rotation'
@@ -149,6 +149,9 @@ const TABS = [
 ] as const
 type Tab = (typeof TABS)[number][0]
 
+const statsSearch = (tab: Tab, year: string) =>
+  new URLSearchParams({ ...(tab !== 'overview' && { tab }), ...(year && { year }) }).toString()
+
 /**
  * Stats (#/stats, PLAN 10.2): club numbers for all time or one year. One load
  * (stats_data() and the people); the year filter (?year=) works on it in the
@@ -160,7 +163,7 @@ export default function StatsPage() {
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
 
   useEffect(() => {
     let current = true
@@ -176,17 +179,13 @@ export default function StatsPage() {
   const years = useMemo(() => (loaded ? statsYears(loaded.data) : []), [loaded])
   const year = readYear(params.get('year'), years)
   const tab: Tab = TABS.find(([t]) => t === params.get('tab'))?.[0] ?? 'overview'
-  // The last tab and year written. React Router commits a navigation in a transition, so a
-  // second change can come from a render that still shows the old URL: it merges into these,
-  // not into that render's values. Synced to the URL on each commit (Back, a typed URL).
-  const latest = useRef({ tab, year })
-  useLayoutEffect(() => {
-    latest.current = { tab, year }
-  }, [tab, year])
-  // Written from the validated values, so a bad tab or year in the URL is dropped.
+  // A change merges into the tab and year last written, not into a render's (possibly older)
+  // URL. Written from the validated values, so a bad tab or year in the URL is dropped.
+  const { latest, write } = useOwnSearch(statsSearch(tab, year))
   const go = (change: { tab: Tab } | { year: string }) => {
-    const { tab: t, year: y } = (latest.current = { ...latest.current, ...change })
-    setParams({ ...(t !== 'overview' && { tab: t }), ...(y && { year: y }) }, { replace: true })
+    const p = new URLSearchParams(latest.current)
+    const next = { tab: (p.get('tab') ?? 'overview') as Tab, year: p.get('year') ?? '', ...change }
+    write(statsSearch(next.tab, next.year))
   }
   const stats = useMemo(
     () => loaded && computeStats(loaded.data, loaded.people, year),

@@ -53,6 +53,8 @@ export interface Filters {
   kind: FilmKind | ''
   year: string
   unscored: boolean
+  /** Title search as typed (see cleanQuery); matched by foldTitle, ends trimmed. */
+  q: string
 }
 
 export const KIND_LABELS: Record<FilmKind, string | null> = {
@@ -151,9 +153,34 @@ export function sortFilms(films: FilmItem[], sort: Sort): FilmItem[] {
   return [...films].sort((a, b) => key[sort](a, b) || date(a, b) || title(a, b) || a.id - b.id)
 }
 
+/** Longest title search kept, in characters. */
+export const MAX_QUERY = 100
+
+/** A search as read from the URL or the box: no invisible characters (zero-width, bidi marks, controls), at most MAX_QUERY characters. */
+export const cleanQuery = (q: string) =>
+  Array.from(q.replace(/[\p{Cf}\p{Cc}]/gu, ''))
+    .slice(0, MAX_QUERY)
+    .join('')
+
+// Letters that NFKD leaves whole.
+const UNSPLIT: Record<string, string> = { ł: 'l', ø: 'o', đ: 'd', æ: 'ae', œ: 'oe', ß: 'ss' }
+
+/** Text as search compares it: no case, accents or invisible characters ("Ação" → "acao", "ﬁ" → "fi", "Straße" → "strasse"). */
+export const foldTitle = (s: string) =>
+  s
+    .normalize('NFKD')
+    .replace(/[\p{M}\p{Cf}\p{Cc}]/gu, '')
+    .toLowerCase()
+    .replace(/[łøđæœß]/g, (c) => UNSPLIT[c])
+
+/** A search as matched; empty = no search. */
+export const searchText = (q: string) => foldTitle(q).trim()
+
 /** `scored` = ids of films the logged-in profile has scored. */
 export function filterFilms(films: FilmItem[], f: Filters, scored: Set<number>): FilmItem[] {
+  const q = searchText(f.q)
   return films.filter((film) => {
+    if (q && !foldTitle(film.title).includes(q)) return false
     if (f.present.length > 0) {
       const has = (id: string) => film.presentIds.includes(id)
       if (f.presentMode === 'all' ? !f.present.every(has) : !f.present.some(has)) return false
@@ -189,6 +216,7 @@ export function readParams(params: URLSearchParams): PageState {
     kind: KINDS.includes(kind as FilmKind) ? (kind as FilmKind) : '',
     year: params.get('year') ?? '',
     unscored: params.get('unscored') === '1',
+    q: cleanQuery(params.get('q') ?? ''),
   }
   return {
     view: view === 'list' || view === 'grid' ? view : 'posters',
@@ -206,6 +234,8 @@ export function toParams({ view, sort, filters: f }: PageState): URLSearchParams
   if (f.presentMode === 'all') p.set('presentMode', 'all')
   for (const key of ['genre', 'assigned', 'kind', 'year'] as const) if (f[key]) p.set(key, f[key])
   if (f.unscored) p.set('unscored', '1')
+  // Kept as typed (a space before the next word), so only a blank search is dropped.
+  if (searchText(f.q)) p.set('q', f.q)
   return p
 }
 

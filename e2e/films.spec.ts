@@ -140,6 +140,32 @@ test('view and filters are kept in the URL and restored from localStorage', asyn
   await expect(page).toHaveURL(/#\/\?view=list&sort=oldest$/)
 })
 
+test('the title search narrows the list as you type, ignoring case and accents', async ({
+  page,
+}) => {
+  await logIn(page, E2E_MEMBER.email, E2E_PASSWORD)
+  await expect(page.getByText('8 films')).toBeVisible()
+  const box = page.getByRole('searchbox', { name: 'Search titles' })
+  // Typed fast, key by key: no keystroke may be lost while the URL catches up.
+  await box.pressSequentially('MARÁTH')
+  await expect(page.getByText('2 films')).toBeVisible()
+  await expect(filmTitles(page)).toHaveText(['Midnight Marathon', 'Midnight Marathon II'])
+  await expect(box).toHaveValue('MARÁTH')
+  await expect(page).toHaveURL(/#\/\?q=MAR%C3%81TH$/)
+
+  // Kept on refresh, with another filter on top.
+  await page.reload()
+  await expect(box).toHaveValue('MARÁTH')
+  await page.getByLabel('Kind').selectOption({ label: 'Cinema' })
+  await expect(page.getByText('No films match these filters.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Clear filters' }).first().click()
+  await expect(page.getByText('8 films')).toBeVisible()
+  await expect(box).toHaveValue('')
+  await expect(box).toBeFocused()
+  await expect(page).toHaveURL(/#\/$/)
+})
+
 test('the poster grid shows date, chooser and rating on hover or focus', async ({ page }) => {
   await logIn(page, E2E_MEMBER.email, E2E_PASSWORD)
   await page.getByRole('button', { name: 'Poster grid' }).click()
@@ -325,6 +351,15 @@ test('the films page fits a 360px screen in every view and theme', async ({ page
         'aria-pressed',
         'true',
       )
+      const box = page.getByRole('searchbox', { name: 'Search titles' })
+      await expect(box).toBeVisible()
+      // 16px, so iOS doesn't zoom in on focus, and about as tall as the selects.
+      await expect(box).toHaveCSS('font-size', '16px')
+      const heights = [
+        (await box.boundingBox())!.height,
+        (await page.getByLabel('Sort').boundingBox())!.height,
+      ]
+      expect(Math.abs(heights[0] - heights[1]), `box vs select in ${theme}`).toBeLessThanOrEqual(1)
       expect(await overflow(page), `${view} in ${theme}`).toBe(0)
       await page.screenshot({
         path: `${SCREENSHOTS}/films-narrow-${file}-${theme}.png`,

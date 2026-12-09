@@ -2,16 +2,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useHref, useSearchParams } from 'react-router'
 import { useNotice } from '../components/useNotice'
 import { useAuth } from '../auth/authContext'
+import { useOwnSearch } from '../components/useOwnSearch'
 import { tipsOff } from '../components/tipsOff'
 import { Dot, FilmRow, NextFilmCard, PosterTile, ViewToggle } from '../components/FilmViews'
 import NextUpCard from '../components/NextUp'
 import { fetchFilmsData, type FilmsData } from '../films/api'
 import {
+  cleanQuery,
   filterFilms,
   KIND_LABELS,
   KINDS,
+  MAX_QUERY,
   nextFilm,
   readParams,
+  searchText,
   sortFilms,
   SORTS,
   toParams,
@@ -74,17 +78,17 @@ export default function FilmsPage() {
     }
   }, [profileId, attempt])
 
-  // View, sort and filters live in the URL; the last choice is also kept in
-  // localStorage and restored whenever the page is reached without one (but
-  // not when the visitor's own change empties the URL). Only known keys and
-  // values are restored.
+  // View, sort, filters and the title search live in the URL; the last choice
+  // (but not the search) is also kept in localStorage and restored whenever the
+  // page is reached without one (but not when the visitor's own change empties
+  // the URL). Only known keys and values are restored.
   const [params, setParams] = useSearchParams()
   const search = params.toString()
   const ownChange = useRef(false)
   useEffect(() => {
-    const saved = toParams(readParams(new URLSearchParams(readSaved()))).toString()
+    const saved = toParams(readParams(withoutQuery(readSaved()))).toString()
     if (!search && !ownChange.current && saved) setParams(saved, { replace: true })
-    else save(search)
+    else save(withoutQuery(search).toString())
     ownChange.current = false
   }, [search, setParams])
 
@@ -107,15 +111,33 @@ export default function FilmsPage() {
   }
   const { view, sort, filters } = state
 
-  const change = (next: Partial<PageState>) => {
-    const nextSearch = toParams({ ...state, ...next }).toString()
-    if (nextSearch === search) return
+  // The search box keeps what is typed: the URL commits a keystroke or more behind, and
+  // drops invisible characters. A different search from the URL (Back, a link) replaces it.
+  const [typed, setTyped] = useState(filters.q)
+  // Each change merges into the state last written, not into a render's (possibly older) URL.
+  const { latest, write } = useOwnSearch(toParams(state).toString(), (s) => {
+    const q = readParams(new URLSearchParams(s)).filters.q
+    setTyped((t) => (asWritten(t) === q ? t : q))
+  })
+  const change = (next: Partial<Omit<PageState, 'filters'>> & { filters?: Partial<Filters> }) => {
+    const base = readParams(new URLSearchParams(latest.current))
+    const nextSearch = toParams({
+      ...base,
+      ...next,
+      filters: { ...base.filters, ...next.filters },
+    }).toString()
+    if (nextSearch === latest.current && nextSearch === search) return
     ownChange.current = true
-    setParams(nextSearch, { replace: true })
+    write(nextSearch)
   }
   const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) =>
-    change({ filters: { ...filters, [key]: value } })
-  const clearFilters = () => change({ filters: readParams(new URLSearchParams()).filters })
+    change({ filters: { [key]: value } })
+  const searchBox = useRef<HTMLInputElement>(null)
+  const clearFilters = () => {
+    change({ filters: readParams(new URLSearchParams()).filters })
+    setTyped('') // the URL's search may not have caught up with the box yet
+    searchBox.current?.focus() // the button goes away
+  }
 
   if (failed) {
     return (
@@ -138,15 +160,16 @@ export default function FilmsPage() {
     )
   }
 
-  // ~300 films: cheap enough to recompute on every render.
+  // A club's films: cheap enough to recompute on every render.
   const films = data ? sortFilms(filterFilms(data.films, filters, data.scored), sort) : []
   const count = films.length
   const today = lisbonDate()
   const upcoming = data && nextFilm(data.films, today)
   // In the grid, a release-year sort shows each film's year (date, chooser and average are in its details).
   const note = (f: FilmItem) => (sort.startsWith('year') ? (f.releaseYear ?? '–') : undefined)
-  const { present, genre, assigned, kind, year, unscored } = filters
-  const hasFilters = present.length > 0 || !!(genre || assigned || kind || year || unscored)
+  const { present, genre, assigned, kind, year, unscored, q } = filters
+  const hasFilters =
+    present.length > 0 || !!(genre || assigned || kind || year || unscored || searchText(q))
   const clearButton = (
     <button type="button" className="button button-secondary button-small" onClick={clearFilters}>
       Clear filters
@@ -187,6 +210,19 @@ export default function FilmsPage() {
       ) : (
         <>
           <form className="film-filters" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
+            <label className="field">
+              Search titles
+              <input
+                ref={searchBox}
+                type="search"
+                value={typed}
+                maxLength={MAX_QUERY}
+                onChange={(e) => {
+                  setTyped(e.target.value)
+                  setFilter('q', asWritten(e.target.value))
+                }}
+              />
+            </label>
             <label className="field">
               Sort
               <select value={sort} onChange={(e) => change({ sort: e.target.value as Sort })}>
@@ -283,6 +319,19 @@ export default function FilmsPage() {
 }
 
 const byName = (a: Person, b: Person) => a.name.localeCompare(b.name)
+
+/** A typed search as the URL holds it: cleaned, and nothing for one that matches anything. */
+const asWritten = (typed: string) => {
+  const q = cleanQuery(typed)
+  return searchText(q) ? q : ''
+}
+
+/** Search params without the title search, which is never remembered. */
+function withoutQuery(search: string) {
+  const p = new URLSearchParams(search)
+  p.delete('q')
+  return p
+}
 
 const unique = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b))
 
