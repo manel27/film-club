@@ -15,7 +15,7 @@ import { tabKeyIndex } from '../components/tabKeys'
 import { tipsOff } from '../components/tipsOff'
 import { useOwnSearch } from '../components/useOwnSearch'
 import { fetchPeopleList } from '../films/api'
-import { screeningDay, type Person } from '../films/films'
+import { type Person } from '../films/films'
 import { lisbonDate } from '../rotation/rotation'
 import { fetchStatsData } from '../stats/api'
 import { CountChart, OverTimeChart } from '../stats/StatsCharts'
@@ -230,7 +230,6 @@ export default function StatsPage() {
     )
   } else {
     const o = stats.overview
-    const today = lisbonDate()
     const period = year || 'all time'
     body = (
       <>
@@ -293,8 +292,8 @@ export default function StatsPage() {
                         {k.count}
                       </Tile>
                     ))}
-                    <Tile label="First screening">{o.first && screeningDay(o.first, today)}</Tile>
-                    <Tile label="Last screening">{o.last && screeningDay(o.last, today)}</Tile>
+                    <Tile label="First screening">{o.first?.replaceAll('-', '/')}</Tile>
+                    <Tile label="Last screening">{o.last?.replaceAll('-', '/')}</Tile>
                   </dl>
                   <p className="muted">
                     Averages leave out films with no scores; attendance is per screening.

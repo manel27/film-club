@@ -92,8 +92,8 @@ describe('StatsPage', () => {
     expect(fact('Average attendance')).toBe('2.00')
     expect(fact('Normal')).toBe('1')
     expect(fact('Cinema')).toBe('1')
-    expect(fact('First screening')).toBe('Thu 1 May 2025')
-    expect(fact('Last screening')).toBe('Sun 1 Mar 2026')
+    expect(fact('First screening')).toBe('2025/05/01')
+    expect(fact('Last screening')).toBe('2026/03/01')
     expect(screen.getByLabelText('Period')).toHaveValue('')
   })
 
