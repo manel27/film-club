@@ -242,6 +242,54 @@ nobody is logged in to Windows.
   the log).
 - **Remove it:** `Unregister-ScheduledTask -TaskName 'Film club backup'`.
 
+**If backups silently stop** (timer or task removed, WSL never up on a Sunday,
+the service dying before it can report), `scripts/backup-check.sh` notices:
+it finds the newest `~/film-club-backups/<YYYY-MM-DD>/` folder holding both
+`schema.sql.gz` and `data.sql.gz` (other folders and files are ignored, and so
+are dates after today). If there is none, or it is more than 8 days old, it
+shows a Windows notification **"Film club backup is N days old"** (or **"Film
+club backup: no backup found"**), adds a `CHECK:` line to `backup.log` and
+exits 1. A backup exactly 8 days old is fine (a weekly backup plus a day).
+Otherwise it is silent and logs nothing. It never creates the folder, never
+starts a backup and needs no Docker or network; in the folder it writes only
+`backup.log` and the `.lock` it shares with the backup (creating them if
+missing). It still checks while a backup is running (or hung), and a backup
+that starts during a check waits up to 30 seconds for it
+(`FILM_CLUB_BACKUP_LOCK_WAIT`). Settings, at the top of the script:
+`FILM_CLUB_BACKUP_MAX_AGE_DAYS` (default 8), `FILM_CLUB_BACKUP_DIR`,
+`FILM_CLUB_BACKUP_DATE` (today).
+
+A second Task Scheduler task, "Film club backup check", runs it 10 minutes
+after you log in to Windows (so it doesn't compete with a catch-up backup for
+WSL) and every day at 12:00. It runs the script directly through WSL, not
+through systemd, so it still works when the timer or the service units are
+gone. **Limit:** if WSL itself can't start, the check can't run either, so
+then nothing warns you.
+
+- **Create or update the check task** (PowerShell on Windows, as yourself, no admin):
+
+  ```powershell
+  $a = New-ScheduledTaskAction -Execute 'C:\Windows\System32\conhost.exe' -Argument '--headless C:\Windows\System32\wsl.exe -d Ubuntu -u user-pc -- /home/user-pc/film-club/scripts/backup-check.sh'
+  $t1 = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+  $t1.Delay = 'PT10M'
+  $t2 = New-ScheduledTaskTrigger -Daily -At '12:00'
+  $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 5) -MultipleInstances IgnoreNew
+  $p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+  Register-ScheduledTask -TaskName 'Film club backup check' -Action $a -Trigger $t1, $t2 -Settings $s -Principal $p -Force
+  ```
+
+  Replace `Ubuntu` and `user-pc` (twice) as for the backup task.
+
+- **Run it now from Windows:** `Start-ScheduledTask -TaskName 'Film club backup check'`.
+  Its result is the notification and the log: Task Scheduler's "Last Run
+  Result" is that of `conhost`, which may be 0 even when the check warned.
+- **Remove it:** `Unregister-ScheduledTask -TaskName 'Film club backup check'`.
+- **Test it by hand** (in WSL), pretending today is 9 days after the newest
+  backup, e.g. for a backup of 2026-12-06:
+  `FILM_CLUB_BACKUP_DATE=2026-12-15 bash ~/film-club/scripts/backup-check.sh; echo $?`
+  shows the notification and prints `1`; with `2026-12-14` it prints
+  `backup OK: ...` and `0`. The warning also lands in `backup.log`.
+
 - **Install** (once; safe to repeat): `bash ~/film-club/scripts/install-backup.sh`.
   It copies `scripts/systemd/film-club-backup.{service,timer}` into
   `~/.config/systemd/user/`, enables the timer and turns on linger.

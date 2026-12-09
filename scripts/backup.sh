@@ -12,6 +12,7 @@
 #   FILM_CLUB_BACKUP_WAIT        seconds to wait for Docker and DNS (default 600)
 #   FILM_CLUB_BACKUP_TRIES       dump attempts before giving up (default 3)
 #   FILM_CLUB_BACKUP_RETRY_DELAY seconds between attempts (default 60)
+#   FILM_CLUB_BACKUP_LOCK_WAIT   seconds to wait for the lock, e.g. held by backup-check.sh (default 30)
 #   FILM_CLUB_BACKUP_POWERSHELL  powershell.exe used for the failure notice ("" = no notice)
 set -euo pipefail
 umask 077
@@ -28,45 +29,14 @@ DAY=${FILM_CLUB_BACKUP_DATE:-$(date +%F)}
 WAIT=${FILM_CLUB_BACKUP_WAIT:-600}
 TRIES=${FILM_CLUB_BACKUP_TRIES:-3}
 RETRY_DELAY=${FILM_CLUB_BACKUP_RETRY_DELAY:-60}
-if [ -z "${FILM_CLUB_BACKUP_POWERSHELL+set}" ]; then
-  FILM_CLUB_BACKUP_POWERSHELL=$(command -v powershell.exe ||
-    echo /mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe)
-fi
+LOCK_WAIT=${FILM_CLUB_BACKUP_LOCK_WAIT:-30}
 MARKER='-- PostgreSQL database dump complete'
-LOG=
 WORK=
 OLD=
-
-log() {
-  local line
-  line="$(date '+%Y-%m-%d %H:%M:%S %z') $*"
-  printf '%s\n' "$line" >&2
-  if [ -n "$LOG" ]; then printf '%s\n' "$line" >>"$LOG"; fi
-}
-
-# Windows balloon tip (shown as a notification on Windows 11). Best effort: if
-# powershell.exe isn't reachable the reason is only logged.
-notify() {
-  local ps=$FILM_CLUB_BACKUP_POWERSHELL text cmd
-  if [ -z "$ps" ] || [ ! -x "$ps" ]; then
-    log "(no Windows notification: powershell.exe not reachable)"
-    return 0
-  fi
-  # Printable ASCII only (the log keeps the full text), then PowerShell '' quoting.
-  text=$(printf '%s' "$1" | LC_ALL=C tr -cd '[:print:]' | cut -c1-250 | sed "s/'/''/g")
-  cmd="Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-\$n = New-Object System.Windows.Forms.NotifyIcon
-\$n.Icon = [System.Drawing.SystemIcons]::Error
-\$n.Visible = \$true
-\$n.ShowBalloonTip(30000, 'Film club backup failed', '$text', [System.Windows.Forms.ToolTipIcon]::Error)
-Start-Sleep -Seconds 10
-\$n.Dispose()"
-  # -EncodedCommand (UTF-16LE base64) so no character in the reason can break the quoting.
-  if ! timeout 60 "$ps" -NoProfile -NonInteractive -EncodedCommand \
-    "$(printf '%s' "$cmd" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)" </dev/null >/dev/null 2>&1; then
-    log "(Windows notification failed to show)"
-  fi
-}
+# log, notify (and the powershell.exe default): shared with backup-check.sh.
+[ -r "$REPO/scripts/backup-lib.sh" ] || { echo "backup.sh: cannot read $REPO/scripts/backup-lib.sh" >&2; exit 1; }
+# shellcheck source=scripts/backup-lib.sh
+. "$REPO/scripts/backup-lib.sh"
 
 FAILED=
 fail() {
@@ -119,7 +89,7 @@ DIR=$RDIR
 [[ $KEEP =~ ^[1-9][0-9]{0,2}$ ]] || fail "FILM_CLUB_BACKUP_KEEP must be a whole number from 1 to 999, not '$KEEP'"
 [[ $DAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && [ "$(date -d "$DAY" +%F 2>/dev/null)" = "$DAY" ] ||
   fail "FILM_CLUB_BACKUP_DATE must be a real date as YYYY-MM-DD, not '$DAY'"
-for v in WAIT TRIES RETRY_DELAY; do
+for v in WAIT TRIES RETRY_DELAY LOCK_WAIT; do
   [[ ${!v} =~ ^[0-9]+$ ]] || fail "FILM_CLUB_BACKUP_$v must be a whole number, not '${!v}'"
 done
 [ "$TRIES" -ge 1 ] || fail "FILM_CLUB_BACKUP_TRIES must be at least 1"
@@ -141,7 +111,8 @@ chmod 700 -- "$DIR"
 LOG=$DIR/backup.log
 touch -- "$LOG" && chmod 600 -- "$LOG" || fail "cannot write $LOG"
 exec 9>"$DIR/.lock"
-flock -n 9 || fail "another backup is already running"
+# -w: backup-check.sh holds the lock for a moment while it looks.
+flock -w "$LOCK_WAIT" 9 || fail "another backup is already running"
 log "backup $DAY started (target: $TARGET)"
 
 # Leftovers of a run that was killed: put back a folder caught mid-swap, drop the rest.
