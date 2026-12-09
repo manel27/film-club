@@ -278,6 +278,13 @@ test('a viewer can open the stats; at 360px, in every tab and theme, the cards f
         .getByRole('tab')
         .evaluateAll((tabs) => tabs.map((t) => t.getBoundingClientRect().top))
       expect(new Set(tops).size, `${tab}, ${theme}: tab rows`).toBe(1)
+      if (tab === 'Overview') {
+        // Two tiles per row on a phone (X3), not one.
+        const [a, b] = await page
+          .locator('.stats-tile')
+          .evaluateAll((els) => els.slice(0, 2).map((el) => el.getBoundingClientRect().top))
+        expect(b, `${theme}: second tile beside the first`).toBe(a)
+      }
       // Each card and chart fits the column, never wider than the screen.
       for (const right of await page
         .locator('.stats-card, .stats-tile, .stats-chart .recharts-wrapper > svg')
