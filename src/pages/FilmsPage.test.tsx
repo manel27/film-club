@@ -411,6 +411,131 @@ describe('films page', () => {
     expect(screen.queryByLabelText("I haven't scored")).not.toBeInTheDocument()
   })
 
+  describe('title search', () => {
+    it('is the first field of the filters and narrows the list as you type, ignoring case and accents', async () => {
+      const router = renderPage()
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      const form = screen.getByRole('form', { name: 'Filters' })
+      expect(form.querySelector('input, select, summary')).toBe(box)
+      expect(box).toHaveAttribute('maxlength', '100')
+
+      box.focus()
+      fireEvent.change(box, { target: { value: ' RÍVÉR ' } })
+      expect(screen.getByRole('link', { name: 'Glass River' })).toBeInTheDocument()
+      expect(screen.queryByRole('link', { name: 'Night Bus' })).not.toBeInTheDocument()
+      // The count is the polite live region the filters already use.
+      expect(screen.getByText('1 film')).toHaveAttribute('aria-live', 'polite')
+      expect(box).toHaveFocus() // never moved by the update
+      expect(box).toHaveValue(' RÍVÉR ') // as typed, spaces and all
+      expect(router.state.location.search).toBe('?q=+R%C3%8DV%C3%89R+')
+      expect(router.state.historyAction).toBe('REPLACE') // no history entry per keystroke
+    })
+
+    it('is kept in the URL but never remembered in localStorage', async () => {
+      localStorage.setItem('film-club-films', 'view=list')
+      const router = renderPage('/?q=bus&view=grid')
+      expect(await screen.findByText('1 film')).toBeInTheDocument()
+      expect(screen.getByRole('searchbox', { name: 'Search titles' })).toHaveValue('bus')
+      expect(localStorage.getItem('film-club-films')).toBe('view=grid')
+
+      // A saved search (an old or edited value) is not brought back either.
+      localStorage.setItem('film-club-films', 'q=glass&sort=title')
+      await act(() => router.navigate('/'))
+      await waitFor(() => expect(router.state.location.search).toBe('?sort=title'))
+      expect(screen.getByRole('searchbox', { name: 'Search titles' })).toHaveValue('')
+      expect(screen.getByText('3 films')).toBeInTheDocument()
+    })
+
+    it('combines with the other filters, the sort and every view', async () => {
+      renderPage('/?q=R&sort=title-desc&view=list')
+      expect(await screen.findByText('2 films')).toBeInTheDocument()
+      const titles = [...document.querySelectorAll('.film-title a[href*="/films/"]')].map(
+        (a) => a.textContent,
+      )
+      expect(titles).toEqual(['Shark Joke', 'Glass River']) // no Night Bus, Z–A
+      fireEvent.change(screen.getByLabelText('Kind'), { target: { value: 'democratico' } })
+      expect(screen.getByText('1 film')).toBeInTheDocument()
+      for (const view of ['Compact', 'Poster list', 'Poster grid']) {
+        fireEvent.click(screen.getByRole('button', { name: view }))
+        expect(screen.getByText('1 film')).toBeInTheDocument()
+        expect(screen.queryByRole('link', { name: /Glass River/ })).not.toBeInTheDocument()
+      }
+    })
+
+    it('follows the URL (Back, Forward, a link) and ignores invisible characters in it', async () => {
+      const router = renderPage('/?q=glass')
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      await act(() => router.navigate('/?q=n%E2%80%8Bight'))
+      expect(box).toHaveValue('night')
+      expect(screen.getByText('1 film')).toBeInTheDocument()
+      await act(() => router.navigate(-1))
+      expect(box).toHaveValue('glass')
+    })
+
+    it('says when no title matches, and Clear filters (shown for a search alone) clears it', async () => {
+      const router = renderPage('/?view=list')
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+      fireEvent.change(box, { target: { value: '   ' } }) // blank: no filter
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+      fireEvent.change(box, { target: { value: 'zzz' } })
+      expect(screen.getByText('0 films')).toBeInTheDocument()
+      expect(screen.getByText('No films match these filters.')).toBeInTheDocument()
+
+      fireEvent.click(screen.getAllByRole('button', { name: 'Clear filters' })[1])
+      expect(screen.getByText('3 films')).toBeInTheDocument()
+      expect(box).toHaveValue('')
+      expect(box).toHaveFocus() // the button went away
+      expect(router.state.location.search).toBe('?view=list')
+    })
+
+    // Outside act, the URL commits in a transition, after the events that follow: as when typing fast.
+    const set = (el: HTMLElement, value: string, event = 'input') => {
+      const proto = Object.getPrototypeOf(el) as object
+      Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value)
+      el.dispatchEvent(new Event(event, { bubbles: true }))
+    }
+    async function outsideAct(run: () => Promise<void>) {
+      const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+      env.IS_REACT_ACT_ENVIRONMENT = false
+      try {
+        await run()
+      } finally {
+        env.IS_REACT_ACT_ENVIRONMENT = true
+      }
+    }
+
+    it('keeps every keystroke and a filter changed before the URL catches up', async () => {
+      const router = renderPage()
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      const kind = screen.getByLabelText('Kind')
+      await outsideAct(async () => {
+        set(box, 'n')
+        set(box, 'ni')
+        expect(router.state.location.search).toBe('?q=ni') // the router is ahead…
+        expect(screen.getByText('3 films')).toBeInTheDocument() // …of the page
+        set(kind, 'cinema', 'change')
+        set(box, 'nig')
+        await waitFor(() => expect(screen.getByText('1 film')).toBeInTheDocument())
+      })
+      expect(router.state.location.search).toBe('?kind=cinema&q=nig')
+      expect(box).toHaveValue('nig')
+      expect(kind).toHaveValue('cinema')
+    })
+
+    it('empties the box when Clear filters comes before the URL has the search', async () => {
+      const router = renderPage('/?kind=cinema')
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      await outsideAct(async () => {
+        set(box, 'z')
+        screen.getByRole('button', { name: 'Clear filters' }).click()
+        await waitFor(() => expect(screen.getByText('3 films')).toBeInTheDocument())
+      })
+      expect(box).toHaveValue('')
+      expect(router.state.location.search).toBe('')
+    })
+  })
+
   it('offers a retry when loading fails', async () => {
     fetchFilmsData.mockRejectedValueOnce(new Error('offline'))
     renderPage()

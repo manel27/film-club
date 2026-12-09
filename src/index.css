@@ -350,6 +350,7 @@ a {
 }
 
 .film-filters select,
+.film-filters input[type='search'],
 .support-filter select {
   font: inherit;
   max-width: 12rem;

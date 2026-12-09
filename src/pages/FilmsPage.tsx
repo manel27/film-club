@@ -7,9 +7,11 @@ import { Dot, FilmRow, NextFilmCard, PosterTile, ViewToggle } from '../component
 import NextUpCard from '../components/NextUp'
 import { fetchFilmsData, type FilmsData } from '../films/api'
 import {
+  cleanQuery,
   filterFilms,
   KIND_LABELS,
   KINDS,
+  MAX_QUERY,
   nextFilm,
   readParams,
   sortFilms,
@@ -74,17 +76,17 @@ export default function FilmsPage() {
     }
   }, [profileId, attempt])
 
-  // View, sort and filters live in the URL; the last choice is also kept in
-  // localStorage and restored whenever the page is reached without one (but
-  // not when the visitor's own change empties the URL). Only known keys and
-  // values are restored.
+  // View, sort, filters and the title search live in the URL; the last choice
+  // (but not the search) is also kept in localStorage and restored whenever the
+  // page is reached without one (but not when the visitor's own change empties
+  // the URL). Only known keys and values are restored.
   const [params, setParams] = useSearchParams()
   const search = params.toString()
   const ownChange = useRef(false)
   useEffect(() => {
-    const saved = toParams(readParams(new URLSearchParams(readSaved()))).toString()
+    const saved = toParams(readParams(withoutQuery(readSaved()))).toString()
     if (!search && !ownChange.current && saved) setParams(saved, { replace: true })
-    else save(search)
+    else save(withoutQuery(search).toString())
     ownChange.current = false
   }, [search, setParams])
 
@@ -107,15 +109,42 @@ export default function FilmsPage() {
   }
   const { view, sort, filters } = state
 
-  const change = (next: Partial<PageState>) => {
-    const nextSearch = toParams({ ...state, ...next }).toString()
-    if (nextSearch === search) return
+  // The state last written. React Router commits a navigation in a transition, so a change
+  // (the next keystroke) can come from a render that still shows the old URL: it merges into
+  // this, not into that render's state. Synced to the URL on each commit (Back, a restore).
+  const shown = toParams(state).toString()
+  const latest = useRef(shown)
+  useLayoutEffect(() => {
+    latest.current = shown
+  }, [shown])
+  const change = (next: Partial<Omit<PageState, 'filters'>> & { filters?: Partial<Filters> }) => {
+    const base = readParams(new URLSearchParams(latest.current))
+    const nextSearch = toParams({
+      ...base,
+      ...next,
+      filters: { ...base.filters, ...next.filters },
+    }).toString()
+    if (nextSearch === latest.current && nextSearch === search) return
+    latest.current = nextSearch
     ownChange.current = true
     setParams(nextSearch, { replace: true })
   }
   const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) =>
-    change({ filters: { ...filters, [key]: value } })
-  const clearFilters = () => change({ filters: readParams(new URLSearchParams()).filters })
+    change({ filters: { [key]: value } })
+  // The search box keeps what is typed: the URL commits a keystroke or more behind (see
+  // above). A new search from the URL (Back, a link) replaces it.
+  const [typed, setTyped] = useState(filters.q)
+  const [urlQ, setUrlQ] = useState(filters.q)
+  if (urlQ !== filters.q) {
+    setUrlQ(filters.q)
+    setTyped(filters.q)
+  }
+  const searchBox = useRef<HTMLInputElement>(null)
+  const clearFilters = () => {
+    change({ filters: readParams(new URLSearchParams()).filters })
+    setTyped('') // the URL's search may not have caught up with the box yet
+    searchBox.current?.focus() // the button goes away
+  }
 
   if (failed) {
     return (
@@ -145,8 +174,9 @@ export default function FilmsPage() {
   const upcoming = data && nextFilm(data.films, today)
   // In the grid, a release-year sort shows each film's year (date, chooser and average are in its details).
   const note = (f: FilmItem) => (sort.startsWith('year') ? (f.releaseYear ?? '–') : undefined)
-  const { present, genre, assigned, kind, year, unscored } = filters
-  const hasFilters = present.length > 0 || !!(genre || assigned || kind || year || unscored)
+  const { present, genre, assigned, kind, year, unscored, q } = filters
+  const hasFilters =
+    present.length > 0 || !!(genre || assigned || kind || year || unscored || q.trim())
   const clearButton = (
     <button type="button" className="button button-secondary button-small" onClick={clearFilters}>
       Clear filters
@@ -187,6 +217,19 @@ export default function FilmsPage() {
       ) : (
         <>
           <form className="film-filters" aria-label="Filters" onSubmit={(e) => e.preventDefault()}>
+            <label className="field">
+              Search titles
+              <input
+                ref={searchBox}
+                type="search"
+                value={typed}
+                maxLength={MAX_QUERY}
+                onChange={(e) => {
+                  setTyped(e.target.value)
+                  setFilter('q', cleanQuery(e.target.value))
+                }}
+              />
+            </label>
             <label className="field">
               Sort
               <select value={sort} onChange={(e) => change({ sort: e.target.value as Sort })}>
@@ -283,6 +326,13 @@ export default function FilmsPage() {
 }
 
 const byName = (a: Person, b: Person) => a.name.localeCompare(b.name)
+
+/** Search params without the title search, which is never remembered. */
+function withoutQuery(search: string) {
+  const p = new URLSearchParams(search)
+  p.delete('q')
+  return p
+}
 
 const unique = (values: string[]) => [...new Set(values)].sort((a, b) => a.localeCompare(b))
 

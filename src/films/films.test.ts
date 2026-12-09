@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import {
+  cleanQuery,
   filterFilms,
   nextFilm,
   ratingBand,
@@ -38,6 +39,7 @@ const NO_FILTERS: Filters = {
   kind: '',
   year: '',
   unscored: false,
+  q: '',
 }
 
 describe('ratingBand', () => {
@@ -205,6 +207,54 @@ describe('filterFilms', () => {
   it('keeps only films I have not scored', () => {
     expect(ids({ unscored: true }, new Set([2]))).toEqual([1, 3])
   })
+
+  describe('title search', () => {
+    const titled = [
+      film(1, '2026-01-01', { title: 'Ação Total', genres: ['Action'] }),
+      film(2, '2026-01-01', { title: 'Le Fabuleux Destin d’Amélie Poulain' }),
+      film(3, '2026-01-01', { title: 'Fight Club', genres: ['Drama'] }),
+      film(4, '2026-01-01', { title: 'Re\u200Bacao' }), // a zero-width space in the title
+    ]
+    const found = (f: Partial<Filters>) =>
+      filterFilms(titled, { ...NO_FILTERS, ...f }, new Set()).map((x) => x.id)
+
+    it('matches anywhere in the title, ignoring case and accents both ways', () => {
+      expect(found({ q: 'acao' })).toEqual([1, 4])
+      expect(found({ q: 'AMELIE' })).toEqual([2])
+      expect(found({ q: 'Clúb' })).toEqual([3])
+      expect(found({ q: 'ﬁght' })).toEqual([3]) // a ligature folds to "fi"
+    })
+
+    it('ignores spaces around the search but not inside it', () => {
+      expect(found({ q: '  fight club \u00A0' })).toEqual([3])
+      expect(found({ q: 'fightclub' })).toEqual([])
+      expect(found({ q: '   ' })).toEqual([1, 2, 3, 4])
+    })
+
+    it('ignores invisible characters in the search', () => {
+      expect(found({ q: 'fi\u200Bg\u200Dh\uFEFFt\u202E' })).toEqual([3])
+    })
+
+    it('combines with the other filters', () => {
+      expect(found({ q: 't', genre: 'Drama' })).toEqual([3])
+      expect(found({ q: 't', genre: 'Action' })).toEqual([1])
+    })
+
+    it('finds nothing when no title matches', () => {
+      expect(found({ q: 'zzz' })).toEqual([])
+    })
+  })
+})
+
+describe('cleanQuery', () => {
+  it('drops invisible and control characters and keeps the rest as typed', () => {
+    expect(cleanQuery('\u200Bação\u2060 \u0007x ')).toBe('ação x ')
+  })
+
+  it('keeps at most 100 characters, without splitting one', () => {
+    expect(cleanQuery('a'.repeat(500))).toBe('a'.repeat(100))
+    expect(cleanQuery('🎬'.repeat(101))).toBe('🎬'.repeat(100))
+  })
 })
 
 describe('readParams', () => {
@@ -213,6 +263,7 @@ describe('readParams', () => {
     expect(view).toBe('posters')
     expect(sort).toBe('newest')
     expect(filters).toEqual(NO_FILTERS)
+    expect(readParams(new URLSearchParams('q=')).filters.q).toBe('')
     expect(readParams(new URLSearchParams('sort=toString')).sort).toBe('newest')
   })
 
@@ -237,7 +288,7 @@ describe('readParams', () => {
 
   it('reads every filter', () => {
     const p = new URLSearchParams(
-      'view=grid&sort=oldest&present=a,b&presentMode=all&genre=Drama&assigned=c&kind=cinema&year=2025&unscored=1',
+      'view=grid&sort=oldest&present=a,b&presentMode=all&genre=Drama&assigned=c&kind=cinema&year=2025&unscored=1&q=A%C3%A7%C3%A3o',
     )
     expect(readParams(p)).toEqual({
       view: 'grid',
@@ -250,8 +301,14 @@ describe('readParams', () => {
         kind: 'cinema',
         year: '2025',
         unscored: true,
+        q: 'Ação',
       },
     })
+  })
+
+  it('cleans the search: invisible characters out, at most 100 characters', () => {
+    expect(readParams(new URLSearchParams({ q: 'a\u200Bc\u00ADa\u200Fo' })).filters.q).toBe('acao')
+    expect(readParams(new URLSearchParams({ q: 'x'.repeat(10_000) })).filters.q).toHaveLength(100)
   })
 })
 
@@ -265,6 +322,12 @@ describe('toParams', () => {
     expect(
       toParams(readParams(new URLSearchParams('{bad json&sort=newest&view=nope'))).toString(),
     ).toBe('')
+  })
+
+  it('round-trips the search as typed, and drops a blank one', () => {
+    const p = toParams(readParams(new URLSearchParams({ q: 'Ação & co ' })))
+    expect(readParams(p).filters.q).toBe('Ação & co ')
+    expect(toParams(readParams(new URLSearchParams({ q: ' \u200B ' }))).toString()).toBe('')
   })
 })
 
