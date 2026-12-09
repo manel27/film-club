@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffectEvent, useLayoutEffect, useRef } from 'react'
 import { useLocation, useNavigationType, useSearchParams } from 'react-router'
 
 /**
@@ -21,6 +21,8 @@ export function useOwnSearch(shown: string, onSync?: (search: string) => void) {
   const pending = useRef(false) // an own write not committed yet
   const seen = useRef(key)
   const own = (state as { own?: unknown } | null)?.own
+  // An event, so a new callback each render doesn't rerun the effect (it sets state: a loop).
+  const synced = useEffectEvent((search: string) => onSync?.(search))
   useLayoutEffect(() => {
     const outside = key !== seen.current && (type === 'POP' || own === undefined)
     seen.current = key
@@ -28,8 +30,8 @@ export function useOwnSearch(shown: string, onSync?: (search: string) => void) {
     // Also when only `shown` changes (data loaded) with no write pending.
     if (pending.current) return
     latest.current = shown
-    onSync?.(shown)
-  }, [key, type, own, shown, onSync])
+    synced(shown)
+  }, [key, type, own, shown])
   const write = (search: string) => {
     latest.current = search
     pending.current = true
