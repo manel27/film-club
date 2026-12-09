@@ -27,8 +27,10 @@ export function mean(xs: number[]): number | null {
 }
 
 /**
- * A person's stats. The easter egg counts for nothing (plan 4.4). Present and
- * watched are the tab counts, so they leave out films screened after `today`.
+ * A person's stats. The easter egg counts for nothing (plan 4.4). Present,
+ * watched, scores and the average given leave out films screened after `today`,
+ * like the tabs; scores on films not in `films` don't count either (no date to
+ * check). Chosen and its average include future films (decision P4).
  */
 export function profileStats(
   personId: string,
@@ -40,7 +42,9 @@ export function profileStats(
   const egg = new Set(films.filter((f) => f.isEasterEgg).map((f) => f.id))
   // Every film assigned to them, future and Maratona included (decision P4).
   const chosen = films.filter((f) => !egg.has(f.id) && f.assignedId === personId)
-  const given = [...scores].filter(([id]) => !egg.has(id)).map(([, s]) => s)
+  const given = films.flatMap((f) =>
+    !egg.has(f.id) && f.screenedOn <= today && scores.has(f.id) ? [scores.get(f.id)!] : [],
+  )
   const tabs = profileTabs(personId, films, scores, today)
   return {
     present: tabs.present.length,
