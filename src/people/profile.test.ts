@@ -79,6 +79,24 @@ describe('profileStats', () => {
     })
   })
 
+  it('counts scores and their average only for films screened up to today, not unknown films', () => {
+    const scoredToday = film(7, { screenedOn: '2026-01-04' })
+    const past = film(9, { screenedOn: '2026-01-01' })
+    const future = film(8, { screenedOn: '2026-01-05', assignedId: 'me', avgScore: 9 })
+    const s = new Map([
+      [7, 6],
+      [9, 8],
+      [8, 10], // future: would make the mean 8
+      [404, 1], // not in the list: would make the mean 5
+    ])
+    expect(profileStats('me', [scoredToday, past, future], s, [], '2026-01-04')).toMatchObject({
+      scores: 2,
+      avgGiven: 7,
+      chosen: 1, // the future film still counts as chosen (P4)
+      avgChosen: 9,
+    })
+  })
+
   it('gives null averages when there is nothing to average', () => {
     expect(profileStats('nobody', films, new Map(), [], '2026-01-03')).toEqual({
       present: 0,
