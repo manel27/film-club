@@ -11,7 +11,11 @@ describe('loginErrorMessage', () => {
     ],
     [{ name: 'AuthApiError', status: 400 }, 'Wrong email or password.'],
     [{ name: 'AuthApiError', status: 429, code: 'over_request_rate_limit' }, 'Too many attempts'],
-    [{ name: 'AuthApiError', status: 400, code: 'user_banned' }, 'disabled'],
+    [{ name: 'AuthApiError', status: 400, code: 'user_banned' }, 'This account is disabled'],
+    [
+      { name: 'AuthApiError', status: 400, code: 'email_provider_disabled' },
+      'Email logins are disabled. Tell Manel.',
+    ],
     [{ name: 'AuthRetryableFetchError', status: 0 }, "Couldn't reach the server"],
     [new TypeError('Failed to fetch'), "Couldn't reach the server"],
     [{ name: 'AuthApiError', status: 503 }, "Couldn't reach the server"],
