@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, useHref, useSearchParams } from 'react-router'
 import { useNotice } from '../components/useNotice'
 import { useAuth } from '../auth/authContext'
+import { useOwnSearch } from '../components/useOwnSearch'
 import { tipsOff } from '../components/tipsOff'
 import { Dot, FilmRow, NextFilmCard, PosterTile, ViewToggle } from '../components/FilmViews'
 import NextUpCard from '../components/NextUp'
@@ -14,6 +15,7 @@ import {
   MAX_QUERY,
   nextFilm,
   readParams,
+  searchText,
   sortFilms,
   SORTS,
   toParams,
@@ -109,14 +111,14 @@ export default function FilmsPage() {
   }
   const { view, sort, filters } = state
 
-  // The state last written. React Router commits a navigation in a transition, so a change
-  // (the next keystroke) can come from a render that still shows the old URL: it merges into
-  // this, not into that render's state. Synced to the URL on each commit (Back, a restore).
-  const shown = toParams(state).toString()
-  const latest = useRef(shown)
-  useLayoutEffect(() => {
-    latest.current = shown
-  }, [shown])
+  // The search box keeps what is typed: the URL commits a keystroke or more behind, and
+  // drops invisible characters. A different search from the URL (Back, a link) replaces it.
+  const [typed, setTyped] = useState(filters.q)
+  // Each change merges into the state last written, not into a render's (possibly older) URL.
+  const { latest, write } = useOwnSearch(toParams(state).toString(), (s) => {
+    const q = readParams(new URLSearchParams(s)).filters.q
+    setTyped((t) => (asWritten(t) === q ? t : q))
+  })
   const change = (next: Partial<Omit<PageState, 'filters'>> & { filters?: Partial<Filters> }) => {
     const base = readParams(new URLSearchParams(latest.current))
     const nextSearch = toParams({
@@ -125,20 +127,11 @@ export default function FilmsPage() {
       filters: { ...base.filters, ...next.filters },
     }).toString()
     if (nextSearch === latest.current && nextSearch === search) return
-    latest.current = nextSearch
     ownChange.current = true
-    setParams(nextSearch, { replace: true })
+    write(nextSearch)
   }
   const setFilter = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     change({ filters: { [key]: value } })
-  // The search box keeps what is typed: the URL commits a keystroke or more behind (see
-  // above). A new search from the URL (Back, a link) replaces it.
-  const [typed, setTyped] = useState(filters.q)
-  const [urlQ, setUrlQ] = useState(filters.q)
-  if (urlQ !== filters.q) {
-    setUrlQ(filters.q)
-    setTyped(filters.q)
-  }
   const searchBox = useRef<HTMLInputElement>(null)
   const clearFilters = () => {
     change({ filters: readParams(new URLSearchParams()).filters })
@@ -167,7 +160,7 @@ export default function FilmsPage() {
     )
   }
 
-  // ~300 films: cheap enough to recompute on every render.
+  // A club's films: cheap enough to recompute on every render.
   const films = data ? sortFilms(filterFilms(data.films, filters, data.scored), sort) : []
   const count = films.length
   const today = lisbonDate()
@@ -176,7 +169,7 @@ export default function FilmsPage() {
   const note = (f: FilmItem) => (sort.startsWith('year') ? (f.releaseYear ?? '–') : undefined)
   const { present, genre, assigned, kind, year, unscored, q } = filters
   const hasFilters =
-    present.length > 0 || !!(genre || assigned || kind || year || unscored || q.trim())
+    present.length > 0 || !!(genre || assigned || kind || year || unscored || searchText(q))
   const clearButton = (
     <button type="button" className="button button-secondary button-small" onClick={clearFilters}>
       Clear filters
@@ -226,7 +219,7 @@ export default function FilmsPage() {
                 maxLength={MAX_QUERY}
                 onChange={(e) => {
                   setTyped(e.target.value)
-                  setFilter('q', cleanQuery(e.target.value))
+                  setFilter('q', asWritten(e.target.value))
                 }}
               />
             </label>
@@ -326,6 +319,12 @@ export default function FilmsPage() {
 }
 
 const byName = (a: Person, b: Person) => a.name.localeCompare(b.name)
+
+/** A typed search as the URL holds it: cleaned, and nothing for one that matches anything. */
+const asWritten = (typed: string) => {
+  const q = cleanQuery(typed)
+  return searchText(q) ? q : ''
+}
 
 /** Search params without the title search, which is never remembered. */
 function withoutQuery(search: string) {

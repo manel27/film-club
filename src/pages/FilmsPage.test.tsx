@@ -470,14 +470,31 @@ describe('films page', () => {
       expect(screen.getByText('1 film')).toBeInTheDocument()
       await act(() => router.navigate(-1))
       expect(box).toHaveValue('glass')
+      await act(() => router.navigate(1))
+      expect(box).toHaveValue('night')
+    })
+
+    it('keeps invisible characters typed in the box (ZWNJ, an emoji ZWJ) while matching without them', async () => {
+      const router = renderPage()
+      const box = await screen.findByRole('searchbox', { name: 'Search titles' })
+      fireEvent.change(box, { target: { value: 'ri\u200Cver' } })
+      fireEvent.change(box, { target: { value: 'ri\u200Cver\u200D' } })
+      expect(box).toHaveValue('ri\u200Cver\u200D')
+      expect(router.state.location.search).toBe('?q=river')
+      expect(screen.getByText('1 film')).toBeInTheDocument()
     })
 
     it('says when no title matches, and Clear filters (shown for a search alone) clears it', async () => {
       const router = renderPage('/?view=list')
       const box = await screen.findByRole('searchbox', { name: 'Search titles' })
       expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
-      fireEvent.change(box, { target: { value: '   ' } }) // blank: no filter
-      expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+      // Blank, or only a combining accent: no search.
+      for (const blank of ['   ', '\u0301', ' \u200B ']) {
+        fireEvent.change(box, { target: { value: blank } })
+        expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+        expect(screen.getByText('3 films')).toBeInTheDocument()
+        expect(router.state.location.search).toBe('?view=list')
+      }
       fireEvent.change(box, { target: { value: 'zzz' } })
       expect(screen.getByText('0 films')).toBeInTheDocument()
       expect(screen.getByText('No films match these filters.')).toBeInTheDocument()

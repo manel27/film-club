@@ -361,6 +361,12 @@ a {
   border-radius: var(--radius);
 }
 
+/* 16px, or iOS Safari zooms in on focus; the line height keeps it as tall as the selects. */
+.film-filters input[type='search'] {
+  font-size: 1rem;
+  line-height: 1.125rem;
+}
+
 .check {
   display: flex;
   align-items: center;

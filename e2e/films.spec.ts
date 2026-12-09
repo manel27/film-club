@@ -351,7 +351,15 @@ test('the films page fits a 360px screen in every view and theme', async ({ page
         'aria-pressed',
         'true',
       )
-      await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeVisible()
+      const box = page.getByRole('searchbox', { name: 'Search titles' })
+      await expect(box).toBeVisible()
+      // 16px, so iOS doesn't zoom in on focus, and about as tall as the selects.
+      await expect(box).toHaveCSS('font-size', '16px')
+      const heights = [
+        (await box.boundingBox())!.height,
+        (await page.getByLabel('Sort').boundingBox())!.height,
+      ]
+      expect(Math.abs(heights[0] - heights[1]), `box vs select in ${theme}`).toBeLessThanOrEqual(1)
       expect(await overflow(page), `${view} in ${theme}`).toBe(0)
       await page.screenshot({
         path: `${SCREENSHOTS}/films-narrow-${file}-${theme}.png`,

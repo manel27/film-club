@@ -231,6 +231,28 @@ describe('filterFilms', () => {
       expect(found({ q: '   ' })).toEqual([1, 2, 3, 4])
     })
 
+    it('matches letters that do not decompose (ł, ø, đ, æ, œ, ß) by their plain spelling', () => {
+      const plain = [
+        film(1, '2026-01-01', { title: 'Łódź Nights' }),
+        film(2, '2026-01-01', { title: 'Ølstue' }),
+        film(3, '2026-01-01', { title: 'Cœur Fidèle' }),
+        film(4, '2026-01-01', { title: 'Die Straße' }),
+        film(5, '2026-01-01', { title: 'Đakovo Æon' }),
+      ]
+      const hit = (q: string) =>
+        filterFilms(plain, { ...NO_FILTERS, q }, new Set()).map((x) => x.id)
+      expect(hit('lodz')).toEqual([1])
+      expect(hit('olstue')).toEqual([2])
+      expect(hit('coeur')).toEqual([3])
+      expect(hit('STRASSE')).toEqual([4])
+      expect(hit('dakovo aeon')).toEqual([5])
+    })
+
+    it('treats a search of only accents or spaces as none', () => {
+      expect(found({ q: '\u0301' })).toEqual([1, 2, 3, 4])
+      expect(toParams(readParams(new URLSearchParams({ q: '\u0301 ' }))).toString()).toBe('')
+    })
+
     it('ignores invisible characters in the search', () => {
       expect(found({ q: 'fi\u200Bg\u200Dh\uFEFFt\u202E' })).toEqual([3])
     })

@@ -162,16 +162,23 @@ export const cleanQuery = (q: string) =>
     .slice(0, MAX_QUERY)
     .join('')
 
-/** Text as search compares it: no case, accents or invisible characters ("Ação" → "acao", "ﬁ" → "fi"). */
+// Letters that NFKD leaves whole.
+const UNSPLIT: Record<string, string> = { ł: 'l', ø: 'o', đ: 'd', æ: 'ae', œ: 'oe', ß: 'ss' }
+
+/** Text as search compares it: no case, accents or invisible characters ("Ação" → "acao", "ﬁ" → "fi", "Straße" → "strasse"). */
 export const foldTitle = (s: string) =>
   s
     .normalize('NFKD')
     .replace(/[\p{M}\p{Cf}\p{Cc}]/gu, '')
     .toLowerCase()
+    .replace(/[łøđæœß]/g, (c) => UNSPLIT[c])
+
+/** A search as matched; empty = no search. */
+export const searchText = (q: string) => foldTitle(q).trim()
 
 /** `scored` = ids of films the logged-in profile has scored. */
 export function filterFilms(films: FilmItem[], f: Filters, scored: Set<number>): FilmItem[] {
-  const q = foldTitle(f.q).trim()
+  const q = searchText(f.q)
   return films.filter((film) => {
     if (q && !foldTitle(film.title).includes(q)) return false
     if (f.present.length > 0) {
@@ -228,7 +235,7 @@ export function toParams({ view, sort, filters: f }: PageState): URLSearchParams
   for (const key of ['genre', 'assigned', 'kind', 'year'] as const) if (f[key]) p.set(key, f[key])
   if (f.unscored) p.set('unscored', '1')
   // Kept as typed (a space before the next word), so only a blank search is dropped.
-  if (f.q.trim()) p.set('q', f.q)
+  if (searchText(f.q)) p.set('q', f.q)
   return p
 }
 
