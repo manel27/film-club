@@ -77,13 +77,38 @@ function folder(name, files = ['schema.sql.gz', 'data.sql.gz']) {
   mkdirSync(path.join(dir, name), { recursive: true })
   for (const f of files) writeFileSync(path.join(dir, name, f), 'x')
 }
-/** Runs `flock <lock> sleep <s>` and resolves once it holds the lock. */
-async function holdLock(s = '5') {
+/**
+ * Runs `flock <lock> sleep <s>` in its own process group and resolves, once it
+ * holds the lock, with a function that kills the group (the sleep holds the lock too).
+ */
+async function holdLock(s = '10') {
   const lock = path.join(dir, '.lock')
-  const holder = spawn('flock', [lock, 'sleep', s])
+  const holder = spawn('flock', [lock, 'sleep', s], { detached: true, stdio: 'ignore' })
   while (spawnSync('flock', ['-n', lock, 'true']).status === 0)
     await new Promise((r) => setTimeout(r, 20))
-  return holder
+  return () => {
+    try {
+      process.kill(-(holder.pid ?? 0), 'SIGKILL')
+    } catch {
+      // already gone
+    }
+  }
+}
+/** @param {Record<string, string | undefined>} [env] */
+function runBackup(env) {
+  const bin = path.join(root, 'bin')
+  mkdirSync(bin, { recursive: true })
+  exe(path.join(bin, 'npx'), '#!/bin/sh\nexit 1\n')
+  exe(path.join(bin, 'docker'), '#!/bin/sh\nexit 1\n') // so the backup stops right after the lock
+  return spawnSync('bash', [BACKUP], {
+    encoding: 'utf8',
+    env: envFor({
+      PATH: `${bin}:/usr/bin:/bin`,
+      FILM_CLUB_BACKUP_TARGET: 'local',
+      FILM_CLUB_BACKUP_WAIT: '0',
+      ...env,
+    }),
+  })
 }
 
 describe('backup-check.sh', () => {
@@ -238,37 +263,82 @@ describe('backup-check.sh', () => {
     expect(log()).toContain('(Windows notification failed to show)')
   })
 
-  it('steps aside quietly while a backup holds the lock', async () => {
-    folder('2029-01-01') // stale, but a backup is running right now
-    const holder = await holdLock()
+  it('warns about a stale backup even while a (possibly hung) backup holds the lock', async () => {
+    folder('2028-12-11') // 400 days old
+    const release = await holdLock()
+    try {
+      const r = run()
+      expect(r.status).toBe(1)
+      expect(notice()?.[0]).toBe('Film club backup is 400 days old')
+      expect(notice()?.[1]).toContain('A backup is running now (or hung).')
+      expect(log()).toContain('CHECK: Film club backup is 400 days old')
+    } finally {
+      release()
+    }
+  })
+
+  it('stays quiet about a fresh backup while a backup holds the lock', async () => {
+    folder('2030-01-13')
+    const release = await holdLock()
     try {
       const r = run()
       expect(r.status, r.stderr).toBe(0)
       expect(notice()).toBeNull()
-      expect(log()).toContain('CHECK: a backup is running now, check skipped')
+      expect(log()).toBe('')
     } finally {
-      holder.kill()
+      release()
     }
   })
 
-  it('a backup starting while the check holds the lock waits instead of failing', async () => {
-    const bin = path.join(root, 'bin')
-    mkdirSync(bin)
-    exe(path.join(bin, 'npx'), '#!/bin/sh\nexit 1\n')
-    exe(path.join(bin, 'docker'), '#!/bin/sh\nexit 1\n') // so the backup stops right after the lock
+  it('a folder it cannot list fails with "cannot read", not "no backup found"', () => {
+    folder('2030-01-13')
+    chmodSync(dir, 0o300)
+    try {
+      expect(run().status).toBe(1)
+      expect(notice()).toEqual(['Film club backup check failed', `cannot read ${dir} (mode 300)`])
+    } finally {
+      chmodSync(dir, 0o700)
+    }
+  })
+
+  it('without backup-lib.sh it says so on stderr and exits 1', () => {
+    const copy = path.join(root, 'backup-check.sh')
+    exe(copy, readFileSync(SCRIPT, 'utf8'))
+    const r = spawnSync('bash', [copy], { encoding: 'utf8', env: envFor() })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(`backup-check.sh: cannot read ${root}/backup-lib.sh`)
+  })
+})
+
+describe('backup.sh lock wait', () => {
+  it('a backup starting while another process briefly holds the lock waits instead of failing', async () => {
     mkdirSync(dir)
-    const holder = await holdLock('1')
-    const r = spawnSync('bash', [BACKUP], {
-      encoding: 'utf8',
-      env: envFor({
-        PATH: `${bin}:/usr/bin:/bin`,
-        FILM_CLUB_BACKUP_TARGET: 'local',
-        FILM_CLUB_BACKUP_WAIT: '0',
-      }),
-    })
-    holder.kill()
+    const release = await holdLock('1')
+    const r = runBackup()
+    release()
     expect(r.stderr).not.toContain('another backup is already running')
     expect(r.stderr).toContain(`backup ${TODAY} started`)
     expect(r.stderr).toContain('FAILED: Docker is not running')
+  })
+
+  it('gives up after FILM_CLUB_BACKUP_LOCK_WAIT seconds when the lock stays held', async () => {
+    mkdirSync(dir)
+    const release = await holdLock()
+    try {
+      const r = runBackup({ FILM_CLUB_BACKUP_LOCK_WAIT: '1' })
+      expect(r.status).toBe(1)
+      expect(r.stderr).toContain('FAILED: another backup is already running')
+      expect(notice()?.[1]).toBe('another backup is already running')
+    } finally {
+      release()
+    }
+  })
+
+  it('refuses a bad FILM_CLUB_BACKUP_LOCK_WAIT', () => {
+    const r = runBackup({ FILM_CLUB_BACKUP_LOCK_WAIT: 'soon' })
+    expect(r.status).toBe(1)
+    expect(r.stderr).toContain(
+      "FAILED: FILM_CLUB_BACKUP_LOCK_WAIT must be a whole number, not 'soon'",
+    )
   })
 })

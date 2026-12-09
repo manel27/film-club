@@ -3,8 +3,8 @@
 # ~/film-club-backups/<YYYY-MM-DD>/ holding both schema.sql.gz and data.sql.gz and,
 # if there is none or it is more than FILM_CLUB_BACKUP_MAX_AGE_DAYS old, logs it
 # to backup.log, shows a Windows notification and exits 1. A fresh backup: exit 0,
-# nothing logged. Read-only apart from backup.log and the .lock it shares with
-# backup.sh; needs no Docker or network. Run by the Windows task
+# nothing logged. Writes nothing but backup.log and the .lock it shares with
+# backup.sh (both created if missing); needs no Docker or network. Run by the Windows task
 # "Film club backup check"; see README "Weekly backup".
 #
 # Settings (environment):
@@ -17,6 +17,8 @@ set -euo pipefail
 umask 077
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
+# Without the lib there is no log or notice: at least say why on stderr.
+[ -r "$HERE/backup-lib.sh" ] || { echo "backup-check.sh: cannot read $HERE/backup-lib.sh" >&2; exit 1; }
 # shellcheck source=scripts/backup-lib.sh
 . "$HERE/backup-lib.sh"
 
@@ -46,16 +48,16 @@ is_day "$TODAY" || fail "FILM_CLUB_BACKUP_DATE must be a real date as YYYY-MM-DD
 # A missing folder is not created: the notice says so (and there is no log to write).
 [ -e "$DIR" ] || alert 'Film club backup: no backup found' "$DIR does not exist. Is the weekly backup installed?"
 [ -d "$DIR" ] || fail "$DIR exists but is not a folder"
+[ -r "$DIR" ] && [ -x "$DIR" ] || fail "cannot read $DIR (mode $(stat -c %a -- "$DIR"))"
 LOG=$DIR/backup.log
 touch -- "$LOG" 2>/dev/null || { LOG=; fail "cannot write $DIR/backup.log"; }
 
-# Look while no backup is swapping folders. A running backup will report its own
-# failure, so the check steps aside rather than wait (a backup can take an hour).
+# Look while no backup is swapping folders. If one is running (or hung: a backup
+# started by hand has no time limit), look anyway rather than wait: it can only be
+# swapping in today's folder, so a false alarm also needs the week before missing.
 exec 9>"$DIR/.lock" || fail "cannot open $DIR/.lock"
-if ! flock -n 9; then
-  log "CHECK: a backup is running now, check skipped"
-  exit 0
-fi
+running=
+flock -n 9 || running=' A backup is running now (or hung).'
 newest=
 for d in "$DIR"/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]; do # sorted, oldest first
   day=${d##*/}
@@ -68,5 +70,5 @@ exec 9>&- # release before the notice, which takes ~10 s
 [ -n "$newest" ] || alert 'Film club backup: no backup found' "No complete backup in $DIR. See backup.log there."
 age=$((($(date -u -d "$TODAY" +%s) - $(date -u -d "$newest" +%s)) / 86400))
 [ "$age" -le "$MAX" ] ||
-  alert "Film club backup is $age days old" "Newest complete backup: $newest in $DIR. The weekly backup may have stopped; see backup.log there."
+  alert "Film club backup is $age days old" "Newest complete backup: $newest in $DIR. The weekly backup may have stopped; see backup.log there.$running"
 echo "backup OK: newest $newest is $age days old (limit $MAX)"

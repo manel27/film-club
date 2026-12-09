@@ -35,7 +35,7 @@ notify() {
 Start-Sleep -Seconds 10
 \$n.Dispose()"
   # -EncodedCommand (UTF-16LE base64) so no character in the reason can break the quoting.
-  if ! timeout 60 "$ps" -NoProfile -NonInteractive -EncodedCommand \
+  if ! timeout -k 5 60 "$ps" -NoProfile -NonInteractive -EncodedCommand \
     "$(printf '%s' "$cmd" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)" </dev/null >/dev/null 2>&1; then
     log "(Windows notification failed to show)"
   fi

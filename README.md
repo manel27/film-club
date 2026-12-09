@@ -250,9 +250,12 @@ are dates after today). If there is none, or it is more than 8 days old, it
 shows a Windows notification **"Film club backup is N days old"** (or **"Film
 club backup: no backup found"**), adds a `CHECK:` line to `backup.log` and
 exits 1. A backup exactly 8 days old is fine (a weekly backup plus a day).
-Otherwise it is silent and logs nothing. It only reads the folder (it never
-creates it, never starts a backup, needs no Docker or network), and while a
-backup is running it skips that check. Settings, at the top of the script:
+Otherwise it is silent and logs nothing. It never creates the folder, never
+starts a backup and needs no Docker or network; in the folder it writes only
+`backup.log` and the `.lock` it shares with the backup (creating them if
+missing). It still checks while a backup is running (or hung), and a backup
+that starts during a check waits up to 30 seconds for it
+(`FILM_CLUB_BACKUP_LOCK_WAIT`). Settings, at the top of the script:
 `FILM_CLUB_BACKUP_MAX_AGE_DAYS` (default 8), `FILM_CLUB_BACKUP_DIR`,
 `FILM_CLUB_BACKUP_DATE` (today).
 
