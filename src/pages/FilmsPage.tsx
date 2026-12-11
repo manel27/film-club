@@ -27,7 +27,7 @@ import {
   type Person,
   type Sort,
 } from '../films/films'
-import { lisbonDate } from '../rotation/rotation'
+import { useToday } from '../components/useToday'
 
 const STORAGE_KEY = 'film-club-films'
 
@@ -63,6 +63,7 @@ export default function FilmsPage() {
   const filmsHref = useHref('/films')
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const today = useToday()
   // E.g. "Deleted …" after deleting a film. Kept in state: restoring the saved view replaces the URL and its state.
   const [notice, noticeRef] = useNotice<HTMLParagraphElement>()
 
@@ -163,7 +164,6 @@ export default function FilmsPage() {
   // A club's films: cheap enough to recompute on every render.
   const films = data ? sortFilms(filterFilms(data.films, filters, data.scored), sort) : []
   const count = films.length
-  const today = lisbonDate()
   const upcoming = data && nextFilm(data.films, today)
   // In the grid, a release-year sort shows each film's year (date, chooser and average are in its details).
   const note = (f: FilmItem) => (sort.startsWith('year') ? (f.releaseYear ?? '–') : undefined)
